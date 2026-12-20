@@ -448,7 +448,7 @@ function busted(url) {
 // the games' indexes and manifests are there: a 404 for one of them is tried again
 BloomooNet.listed = ["data/rikn/index.txt","data/rikn/manifest.txt","data/rikwa/index.txt","data/rikwa/manifest.txt","data/riwc/index.txt","data/riwc/manifest.txt","data/ric/index.txt","data/ric/manifest.txt","data/riu/index.txt","data/riu/manifest.txt","data/risp/index.txt","data/risp/manifest.txt","data/launcher/index.txt"];
 // what the page's text counts against (web/loading.js), and what each of its own downloads must have
-var SIZES = {"main":{"game.js":248555,"game.wasm":9824677,"game-mt.js":278817,"game-mt.wasm":10859374},"launcher":{"launcher/index.txt":808,"launcher/reksioiskarbpiratow.webp":20668,"launcher/reksioiufo.webp":15444,"launcher/reksioiczarodzieje.webp":14426,"launcher/reksioiwehikulczasu.webp":14818,"launcher/reksioikapitannemo.webp":16354,"launcher/reksioikreteswakcji.webp":15142,"launcher/bg.webp":18922,"launcher/font.fnt":99300,"shared/common/cursor.ann":4301,"rikn/wavs/sfx_buton_m0n.ogg":1201,"rikn/wavs/sfx_buton_mclik.ogg":1335,"shared/common/ppmg_opcje.ann":2486},"files":{"noswipe.js":1335,"launcher.js":1760,"savemigrate.js":4672,"savequeue.js":3197,"inflate.js":7862,"bundle.js":58989,"saves.js":88015,"joystick.js":43135,"tilemenu.js":30542,"disc.js":29357,"cachesize.js":9806,"audioout.js":13352,"game.js":248555,"game.wasm":9824677,"game-mt.js":278817,"game-mt.wasm":10859374,"data/rikn/index.txt":376987,"data/rikn/manifest.txt":380659,"data/rikwa/index.txt":154871,"data/rikwa/manifest.txt":192399,"data/riwc/index.txt":430994,"data/riwc/manifest.txt":945941,"data/ric/index.txt":357407,"data/ric/manifest.txt":504826,"data/riu/index.txt":256999,"data/riu/manifest.txt":314411,"data/risp/index.txt":182690,"data/risp/manifest.txt":199444,"data/launcher/index.txt":808}};
+var SIZES = {"main":{"game.js":248555,"game.wasm":9824679,"game-mt.js":278817,"game-mt.wasm":10859377},"launcher":{"launcher/index.txt":808,"launcher/reksioiskarbpiratow.webp":20668,"launcher/reksioiufo.webp":15444,"launcher/reksioiczarodzieje.webp":14426,"launcher/reksioiwehikulczasu.webp":14818,"launcher/reksioikapitannemo.webp":16354,"launcher/reksioikreteswakcji.webp":15142,"launcher/bg.webp":18922,"launcher/font.fnt":99300,"shared/common/cursor.ann":4301,"rikn/wavs/sfx_buton_m0n.ogg":1201,"rikn/wavs/sfx_buton_mclik.ogg":1335,"shared/common/ppmg_opcje.ann":2486},"files":{"noswipe.js":1335,"launcher.js":1760,"savemigrate.js":4672,"savequeue.js":3197,"inflate.js":7862,"bundle.js":58989,"saves.js":88015,"joystick.js":43135,"tilemenu.js":30542,"disc.js":29357,"cachesize.js":9806,"audioout.js":13352,"game.js":248555,"game.wasm":9824679,"game-mt.js":278817,"game-mt.wasm":10859377,"data/rikn/index.txt":376987,"data/rikn/manifest.txt":380659,"data/rikwa/index.txt":154871,"data/rikwa/manifest.txt":192399,"data/riwc/index.txt":430994,"data/riwc/manifest.txt":945941,"data/ric/index.txt":357407,"data/ric/manifest.txt":504826,"data/riu/index.txt":256999,"data/riu/manifest.txt":314411,"data/risp/index.txt":182690,"data/risp/manifest.txt":199444,"data/launcher/index.txt":808}};
 // (the launcher's files by their stored path, data/ in front of each)
 BloomooNet.sizes = SIZES.files || {};
 Object.keys(SIZES.launcher || {}).forEach(function (k) { BloomooNet.sizes['data/' + k] = SIZES.launcher[k]; });
@@ -945,7 +945,7 @@ if (DEBUG) (function () {
     scene += ' engine ' + st(eng) + ' present ' + st(pre) + ' ms';
     // the sound out: the worklet's last half second (frames with sound, silent ones, ms mixed ahead, its rate)
     var a = m.audioOutStat, ac = m.SDL3 && m.SDL3.audioContext;
-    scene += ' | build 1220.1753 ' + (m.threadNote || '') + ' unmute ' + (m.unmuteMode || '-') + ' | audio ' + (ac ? ac.state + ' ' + ac.sampleRate : 'none') +
+    scene += ' | build 1220.1905 ' + (m.threadNote || '') + ' unmute ' + (m.unmuteMode || '-') + ' | audio ' + (ac ? ac.state + ' ' + ac.sampleRate : 'none') +
       (m.audioOutError ? ' worklet failed: ' + m.audioOutError : !m.audioOutNode ? ' no worklet' : a ?
         ' worklet ' + a.had + '/' + a.silent + ' voices ' + a.voices + ' late ' + a.late + ' early ' + (a.early || 0) + ' back ' + (a.back || 0) + (performance.now() - m.audioOutStatAt > 1500 ? ' (stale)' : '') : ' worklet quiet');
     // the user agent's tokens, not the os: safari 26 and up write a frozen "OS 18_6" whatever the system is
@@ -1293,7 +1293,7 @@ Module.launcherPictureCame = function () {
     kg.putImageData(kimg, 0, 0);
     // kept for the next visits too, which may start in a game (one entry, of this build)
     if (!p.kept && self.caches) {
-      var meta = { built: '1220.1753', w: p.w, h: p.h, arts: p.arts, gear: p.gear, hand: p.hand && { w: p.hand.w, h: p.hand.h, x: p.hand.x, y: p.hand.y, rgba: Array.from(p.hand.rgba) } };
+      var meta = { built: '1220.1905', w: p.w, h: p.h, arts: p.arts, gear: p.gear, hand: p.hand && { w: p.hand.w, h: p.hand.h, x: p.hand.x, y: p.hand.y, rgba: Array.from(p.hand.rgba) } };
       var bin = new Blob([px]);
       caches.open('launcher-picture').then(function (k) {
         return Promise.all([k.put('meta', new Response(JSON.stringify(meta))), k.put('px', new Response(bin))]);
@@ -1317,7 +1317,7 @@ function launcherPictureKept() {
     return Promise.all([k.match('meta').then(function (r) { return r && r.json(); }), k.match('px').then(function (r) { return r && r.arrayBuffer(); })]);
   }).then(function (got) {
     var m = got[0], px = got[1];
-    if (!m || !px || m.built !== '1220.1753' || px.byteLength !== m.w * m.h * 2 || Module.launcherPicture) return;
+    if (!m || !px || m.built !== '1220.1905' || px.byteLength !== m.w * m.h * 2 || Module.launcherPicture) return;
     if (m.hand) m.hand.rgba = Uint8Array.from(m.hand.rgba);
     Module.launcherPicture = { px: new Uint16Array(px), w: m.w, h: m.h, arts: m.arts, gear: m.gear, hand: m.hand, kept: true };
     Module.launcherPictureCame();

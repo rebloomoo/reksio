@@ -5,7 +5,7 @@
 // data cache under data/<path>?h=<content hash> (written here for single GETs, by the page's
 // bundle loader, bundle.js, for the files a bundle brings), so scenes already visited also
 // start offline and a new build only fetches the files it changed
-const VERSION = 'd6297fc4a67a';
+const VERSION = 'aef4d1aa7d89';
 // the page's rule (index.html): these run the single thread build
 function webkitBefore27(ua, jspi) {
   if (!/AppleWebKit\//.test(ua) || /Chrome\/|Chromium\/|Android/.test(ua)) return false;
