@@ -1,21 +1,5 @@
 # rebloomoo
 
-A reimplementation in C++20 and SDL3 of the engine behind six of Aidem Media's Reksio games. It runs on macOS,
-Windows, Linux and in the browser.
-
-| id | game | engine |
-|---|---|---|
-| `risp` | Reksio i Skarb Piratów (2002) | PIKLib 6.1 |
-| `riu` | Reksio i UFO (2003) | PIKLIB 7.1 |
-| `ric` | Reksio i Czarodzieje (2004) | PIKLIB 8 |
-| `riwc` | Reksio i Wehikuł Czasu (2004) | BlooMoo |
-| `rikn` | Reksio i Kapitan Nemo (2006) | BlooMoo |
-| `rikwa` | Reksio i Kretes w Akcji (2007) | BlooMoo |
-
-The original engine is a Windows dll that runs a script language of its own. Each game shipped its own version, and
-this runner follows each one function by function, bugs included. The games' scripts run unmodified. One program holds
-all six and starts with a launcher.
-
 ## Download
 
 Ready to play, with the games inside: [latest release](https://github.com/rebloomoo/rebloomoo/releases/latest). Take the
@@ -32,6 +16,41 @@ file whose name ends with your system, unpack it and start the game.
 
 macOS blocks the app on its first start, as it is not notarized: open System Settings, Privacy & Security, and click
 Open Anyway.
+
+## Pobieranie
+
+Gotowe do grania, z grami w środku: [najnowsze wydanie](https://github.com/rebloomoo/rebloomoo/releases/latest). Pobierz
+plik, którego nazwa kończy się tak jak Twój system, rozpakuj go i uruchom grę.
+
+| system | końcówka nazwy pliku | uruchom |
+|---|---|---|
+| macOS, Apple silicon | `macos-arm64.zip` | `Reksio.app` |
+| macOS, Intel | `macos-x86_64.zip` | `Reksio.app` |
+| Windows 7 lub nowszy, 64 bity | `windows-x86_64.zip` | `Reksio.exe` |
+| Linux x86_64 | `linux-x86_64.tar.gz` | `bloomoo` |
+| Linux arm64 | `linux-arm64.tar.gz` | `bloomoo` |
+| własny serwer WWW | `web.zip` | `index.html`, przez serwer |
+
+macOS blokuje aplikację przy pierwszym uruchomieniu, bo nie jest notaryzowana: otwórz Ustawienia systemowe, Prywatność i
+ochrona, i kliknij Otwórz mimo to.
+
+## About
+
+A reimplementation in C++20 and SDL3 of the engine behind six of Aidem Media's Reksio games. It runs on macOS,
+Windows, Linux and in the browser.
+
+| id | game | engine |
+|---|---|---|
+| `risp` | Reksio i Skarb Piratów (2002) | PIKLib 6.1 |
+| `riu` | Reksio i UFO (2003) | PIKLIB 7.1 |
+| `ric` | Reksio i Czarodzieje (2004) | PIKLIB 8 |
+| `riwc` | Reksio i Wehikuł Czasu (2004) | BlooMoo |
+| `rikn` | Reksio i Kapitan Nemo (2006) | BlooMoo |
+| `rikwa` | Reksio i Kretes w Akcji (2007) | BlooMoo |
+
+The original engine is a Windows dll that runs a script language of its own. Each game shipped its own version, and
+this runner follows each one function by function, bugs included. The games' scripts run unmodified. One program holds
+all six and starts with a launcher.
 
 ## Game folders
 
@@ -96,65 +115,6 @@ and left out. The archives are too big for a git commit; attach them to a GitHub
 ```bash
 gh release create v1.0.0 build/release/* --repo rebloomoo/rebloomoo --target main --title "rebloomoo 1.0.0" --notes "your notes"
 ```
-
-## GitHub Pages
-
-The web build needs no server code, so Pages can host it, game data included (about 850 MB; the limit is 1 GB). The
-site lives on its own branch, `gh-pages`, checked out in `site/`. `main` holds only source.
-
-Once, after the first commit:
-
-```bash
-git worktree add --orphan -b gh-pages site
-```
-
-Then for every version:
-
-```bash
-./buildweb.sh --notest && tools/pages.sh
-git -C site add -A
-git -C site commit -m "your message"
-git -C site push -u origin gh-pages
-```
-
-In the repository's settings, under Pages, deploy from the branch `gh-pages`, folder `/ (root)`.
-
-To try it locally first:
-
-```bash
-python3 -m http.server 8000 --directory site
-```
-
-Each push keeps the old data in the branch's history. Amend the commit and force-push if the branch grows too big.
-
-## Controls
-
-The games use the mouse, the arrow keys and SPACE.
-
-| key | touch | does |
-|---|---|---|
-| F1 | tap with three fingers | debug overlay |
-| F7 (hold) | hold three fingers | fast forward |
-| F11 | pinch out | fullscreen |
-| Escape | tap with five fingers | save box |
-| arrow keys | drag with two fingers | joystick |
-| SPACE | tap with two fingers | - |
-
-In the browser, saves stay in the browser's own storage.
-
-## Tests
-
-`./build.sh` runs them after compiling. To run them again:
-
-```bash
-ctest --test-dir build/mac -j8 --output-on-failure
-```
-
-Many tests read the original game folders.
-
-## Documentation
-
-- [web/HOSTING.txt](web/HOSTING.txt): what the web build contains and how a host should serve it.
 
 ## Rights
 
