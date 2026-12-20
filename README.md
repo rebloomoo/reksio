@@ -5,11 +5,11 @@ Windows, Linux and in the browser.
 
 ## Download
 
-Go to [releases](https://github.com/rebloomoo/rebloomoo/releases/latest) to download. Unpack the .zip and run.\
-Go [here](https://rebloomoo.github.io/rebloomoo/) to play in browser.
+Go to [releases](https://github.com/rebloomoo/reksio/releases/latest) to download. Unpack the .zip and run.\
+Go [here](https://rebloomoo.github.io/reksio/) to play in browser.
 
-Wejdź [tutaj](https://github.com/rebloomoo/rebloomoo/releases/latest) aby pobrać. Rozpakuj .zip i włącz.\
-Wejdź [tutaj](https://rebloomoo.github.io/rebloomoo/) aby zagrać w przeglądarce.
+Wejdź [tutaj](https://github.com/rebloomoo/reksio/releases/latest) aby pobrać. Rozpakuj .zip i włącz.\
+Wejdź [tutaj](https://rebloomoo.github.io/reksio/) aby zagrać w przeglądarce.
 
 | system | file ends with | start |
 |---|---|---|
