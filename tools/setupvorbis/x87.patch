@@ -1,0 +1,575 @@
+--- a/lib/os.h
++++ b/lib/os.h
+@@ -131,7 +131,7 @@
+ typedef int vorbis_fpu_control;
+ 
+ static int vorbis_ftoi(double f){
+-  return (int)(f+.5);
++  return (int)lrint(f); /* fistp */
+ }
+ 
+ /* We don't have special code for this compiler/arch, so do it the slow way */
+--- a/lib/mdct.c	2026-10-30 15:48:42
++++ b/lib/mdct.c	2026-10-30 15:48:42
+@@ -49,6 +49,8 @@
+ /* build lookups for trig functions; also pre-figure scaling and
+    some window function algebra. */
+ 
++/* win32 builds have a float pi (os.h), at double precision in the expressions */
++#define PIF ((double)3.1415926536f)
+ void mdct_init(mdct_lookup *lookup,int n){
+   int   *bitrev=_ogg_malloc(sizeof(*bitrev)*(n/4));
+   DATA_TYPE *T=_ogg_malloc(sizeof(*T)*(n+n/4));
+@@ -63,14 +65,14 @@
+ /* trig lookups... */
+ 
+   for(i=0;i<n/4;i++){
+-    T[i*2]=FLOAT_CONV(cos((M_PI/n)*(4*i)));
+-    T[i*2+1]=FLOAT_CONV(-sin((M_PI/n)*(4*i)));
+-    T[n2+i*2]=FLOAT_CONV(cos((M_PI/(2*n))*(2*i+1)));
+-    T[n2+i*2+1]=FLOAT_CONV(sin((M_PI/(2*n))*(2*i+1)));
++    T[i*2]=FLOAT_CONV(cos((PIF/n)*(4*i)));
++    T[i*2+1]=FLOAT_CONV(-sin((PIF/n)*(4*i)));
++    T[n2+i*2]=FLOAT_CONV(cos((PIF/(2*n))*(2*i+1)));
++    T[n2+i*2+1]=FLOAT_CONV(sin((PIF/(2*n))*(2*i+1)));
+   }
+   for(i=0;i<n/8;i++){
+-    T[n+i*2]=FLOAT_CONV(cos((M_PI/n)*(4*i+2))*.5);
+-    T[n+i*2+1]=FLOAT_CONV(-sin((M_PI/n)*(4*i+2))*.5);
++    T[n+i*2]=FLOAT_CONV(cos((PIF/n)*(4*i+2))*.5);
++    T[n+i*2+1]=FLOAT_CONV(-sin((PIF/n)*(4*i+2))*.5);
+   }
+ 
+   /* bitreverse lookup... */
+@@ -91,126 +93,189 @@
+ }
+ 
+ /* 8 point butterfly (in place, 4 register) */
++
++/* the transform as setup.exe's x87 code runs it (0x4496a0 and on): every expression at double
++   precision, the fpu's 53 bit mode. what its compiler kept in a register stays a double here, what
++   it spilled to the stack is a float */
++#define PI1 ((double)cPI1_8)
++#define PI2 ((double)cPI2_8)
++#define PI3 ((double)cPI3_8)
++#define D(x) ((double)(x))
+ STIN void mdct_butterfly_8(DATA_TYPE *x){
+-  REG_TYPE r0   = x[6] + x[2];
+-  REG_TYPE r1   = x[6] - x[2];
+-  REG_TYPE r2   = x[4] + x[0];
+-  REG_TYPE r3   = x[4] - x[0];
++  double r0   = D(x[6]) + x[2];
++  float  r1   = D(x[6]) - x[2];
++  double r2   = D(x[4]) + x[0];
++  float  r3   = D(x[4]) - x[0];
++  double a,b;
++           x[6] = r0   + r2;
++           x[4] = r0   - r2;
+ 
+-	   x[6] = r0   + r2;
+-	   x[4] = r0   - r2;
+-	   
+-	   r0   = x[5] - x[1];
+-	   r2   = x[7] - x[3];
+-	   x[0] = r1   + r0;
+-	   x[2] = r1   - r0;
+-	   
+-	   r0   = x[5] + x[1];
+-	   r1   = x[7] + x[3];
+-	   x[3] = r2   + r3;
+-	   x[1] = r2   - r3;
+-	   x[7] = r1   + r0;
+-	   x[5] = r1   - r0;
+-	   
++           a    = D(x[5]) - x[1];
++  float    c    = D(x[7]) - x[3];
++           x[0] = D(r1)   + a;
++           x[2] = D(r1)   - a;
++
++           a    = D(x[5]) + x[1];
++           b    = D(x[7]) + x[3];
++           x[3] = D(c)   + r3;
++           x[1] = D(c)   - r3;
++           x[7] = b   + a;
++           x[5] = b   - a;
+ }
+ 
+ /* 16 point butterfly (in place, 4 register) */
+-STIN void mdct_butterfly_16(DATA_TYPE *x){
+-  REG_TYPE r0     = x[1]  - x[9];
+-  REG_TYPE r1     = x[0]  - x[8];
+ 
++/* butterfly_8 inlined at the end of a butterfly_16: x[6] is still in a register, x[7] spilled */
++STIN void butterfly_8_held(DATA_TYPE *x,double x6,float x7){
++  float  r0   = x6 + x[2];
++  double r1   = x6 - x[2];
++  double r2   = D(x[4]) + x[0];
++  float  r3   = D(x[4]) - x[0];
++  double a,b;
++           x[6] = r2 + r0;
++           x[4] = D(r0) - r2;
++
++           a    = D(x[5]) - x[1];
++  float    c    = D(x7) - x[3];
++           x[0] = r1 + a;
++           x[2] = r1 - a;
++
++           a    = D(x[5]) + x[1];
++           b    = D(x7) + x[3];
++           x[3] = D(r3) + c;
++           x[1] = D(c)  - r3;
++           x[7] = b + a;
++           x[5] = b - a;
++}
++
++STIN void mdct_butterfly_16(DATA_TYPE *x){
++  double r0,r1,h;
++  float s;
++           r0     = D(x[1])  - x[9];
++           r1     = D(x[0])  - x[8];
+            x[8]  += x[0];
+            x[9]  += x[1];
+-           x[0]   = MULT_NORM((r0   + r1) * cPI2_8);
+-           x[1]   = MULT_NORM((r0   - r1) * cPI2_8);
++           x[0]   = (r0 + r1) * PI2;
++           x[1]   = (r0 - r1) * PI2;
+ 
+-           r0     = x[3]  - x[11];
+-           r1     = x[10] - x[2];
++           r0     = D(x[3])  - x[11];
++           s      = D(x[10]) - x[2];
+            x[10] += x[2];
+            x[11] += x[3];
++           x[3]   = s;
+            x[2]   = r0;
+-           x[3]   = r1;
+ 
+-           r0     = x[12] - x[4];
+-           r1     = x[13] - x[5];
++           r0     = D(x[12]) - x[4];
++           r1     = D(x[13]) - x[5];
+            x[12] += x[4];
+            x[13] += x[5];
+-           x[4]   = MULT_NORM((r0   - r1) * cPI2_8);
+-           x[5]   = MULT_NORM((r0   + r1) * cPI2_8);
++           x[4]   = (r0 - r1) * PI2;
++           x[5]   = (r1 + r0) * PI2;
+ 
+-           r0     = x[14] - x[6];
+-           r1     = x[15] - x[7];
++           h      = D(x[14]) - x[6];
++           s      = D(x[15]) - x[7];
+            x[14] += x[6];
+            x[15] += x[7];
+-           x[6]  = r0;
+-           x[7]  = r1;
+ 
+-	   mdct_butterfly_8(x);
+-	   mdct_butterfly_8(x+8);
++           butterfly_8_held(x,h,s);
++           mdct_butterfly_8(x+8);
+ }
+ 
+ /* 32 point butterfly (in place, 4 register) */
++
+ STIN void mdct_butterfly_32(DATA_TYPE *x){
+-  REG_TYPE r0     = x[30] - x[14];
+-  REG_TYPE r1     = x[31] - x[15];
++  double r0     = D(x[30]) - x[14];
++  float  f      = D(x[31]) - x[15];
++  double r1;
++           x[30] += x[14];
++           x[31] += x[15];
++           x[15]  = f;
++           x[14]  = r0;
+ 
+-           x[30] +=         x[14];           
+-	   x[31] +=         x[15];
+-           x[14]  =         r0;              
+-	   x[15]  =         r1;
++           r0     = D(x[28]) - x[12];
++           r1     = D(x[29]) - x[13];
++           x[28] += x[12];
++           x[29] += x[13];
++           x[12]  = r0 * PI1 - r1 * PI3;
++           x[13]  = r1 * PI1 + r0 * PI3;
+ 
+-           r0     = x[28] - x[12];   
+-	   r1     = x[29] - x[13];
+-           x[28] +=         x[12];           
+-	   x[29] +=         x[13];
+-           x[12]  = MULT_NORM( r0 * cPI1_8  -  r1 * cPI3_8 );
+-	   x[13]  = MULT_NORM( r0 * cPI3_8  +  r1 * cPI1_8 );
++           r0     = D(x[26]) - x[10];
++           r1     = D(x[27]) - x[11];
++           x[26] += x[10];
++           x[27] += x[11];
++           x[10]  = (r0 - r1) * PI2;
++           x[11]  = (r1 + r0) * PI2;
+ 
+-           r0     = x[26] - x[10];
+-	   r1     = x[27] - x[11];
+-	   x[26] +=         x[10];
+-	   x[27] +=         x[11];
+-	   x[10]  = MULT_NORM(( r0  - r1 ) * cPI2_8);
+-	   x[11]  = MULT_NORM(( r0  + r1 ) * cPI2_8);
++           r0     = D(x[24]) - x[8];
++           r1     = D(x[25]) - x[9];
++           x[24] += x[8];
++           x[25] += x[9];
++           x[8]   = r0 * PI3 - r1 * PI1;
++           x[9]   = r1 * PI3 + r0 * PI1;
+ 
+-	   r0     = x[24] - x[8];
+-	   r1     = x[25] - x[9];
+-	   x[24] += x[8];
+-	   x[25] += x[9];
+-	   x[8]   = MULT_NORM( r0 * cPI3_8  -  r1 * cPI1_8 );
+-	   x[9]   = MULT_NORM( r1 * cPI3_8  +  r0 * cPI1_8 );
++           r0     = D(x[22]) - x[6];
++           r1     = D(x[7])  - x[23];
++           x[22] += x[6];
++           x[23] += x[7];
++           x[6]   = r1;
++           x[7]   = r0;
+ 
+-	   r0     = x[22] - x[6];
+-	   r1     = x[7]  - x[23];
+-	   x[22] += x[6];
+-	   x[23] += x[7];
+-	   x[6]   = r1;
+-	   x[7]   = r0;
++           r0     = D(x[4])  - x[20];
++           r1     = D(x[5])  - x[21];
++           x[20] += x[4];
++           x[21] += x[5];
++           x[4]   = r1 * PI1 + r0 * PI3;
++           x[5]   = r1 * PI3 - r0 * PI1;
+ 
+-	   r0     = x[4]  - x[20];
+-	   r1     = x[5]  - x[21];
+-	   x[20] += x[4];
+-	   x[21] += x[5];
+-	   x[4]   = MULT_NORM( r1 * cPI1_8  +  r0 * cPI3_8 );
+-	   x[5]   = MULT_NORM( r1 * cPI3_8  -  r0 * cPI1_8 );
++           r0     = D(x[2])  - x[18];
++           r1     = D(x[3])  - x[19];
++           x[18] += x[2];
++           x[19] += x[3];
++           x[2]   = (r1 + r0) * PI2;
++           x[3]   = (r1 - r0) * PI2;
+ 
+-	   r0     = x[2]  - x[18];
+-	   r1     = x[3]  - x[19];
+-	   x[18] += x[2];
+-	   x[19] += x[3];
+-	   x[2]   = MULT_NORM(( r1  + r0 ) * cPI2_8);
+-	   x[3]   = MULT_NORM(( r1  - r0 ) * cPI2_8);
++           r0     = D(x[0])  - x[16];
++           r1     = D(x[1])  - x[17];
++           x[16] += x[0];
++           x[17] += x[1];
++  {
++           /* x[0] and x[1] go straight on into the first butterfly_16, x[0] through a float
++              spill, x[1] still in its register: x[1] never rounds to float */
++           float  x0 = r1 * PI3 + r0 * PI1;
++           double x1 = r1 * PI1 - r0 * PI3;
++           float  s0 = x1 - x[9];
++           float  s1 = D(x0) - x[8];
++           x[8]  = D(x0) + x[8];
++           x[9]  = x1 + x[9];
++           x[0]  = (D(s1) + s0) * PI2;
++           x[1]  = (D(s0) - s1) * PI2;
++           {
++             double h;
++             float s;
++             r0     = D(x[3])  - x[11];
++             s      = D(x[10]) - x[2];
++             x[10] += x[2];
++             x[11] += x[3];
++             x[3]   = s;
++             x[2]   = r0;
+ 
+-	   r0     = x[0]  - x[16];
+-	   r1     = x[1]  - x[17];
+-	   x[16] += x[0];
+-	   x[17] += x[1];
+-	   x[0]   = MULT_NORM( r1 * cPI3_8  +  r0 * cPI1_8 );
+-	   x[1]   = MULT_NORM( r1 * cPI1_8  -  r0 * cPI3_8 );
++             r0     = D(x[12]) - x[4];
++             r1     = D(x[13]) - x[5];
++             x[12] += x[4];
++             x[13] += x[5];
++             x[4]   = (r0 - r1) * PI2;
++             x[5]   = (r1 + r0) * PI2;
+ 
+-	   mdct_butterfly_16(x);
+-	   mdct_butterfly_16(x+16);
++             h      = D(x[14]) - x[6];
++             s      = D(x[15]) - x[7];
++             x[14] += x[6];
++             x[15] += x[7];
+ 
++             butterfly_8_held(x,h,s);
++             mdct_butterfly_8(x+8);
++           }
++  }
++           mdct_butterfly_16(x+16);
+ }
+ 
+ /* N point first stage butterfly (in place, 2 register) */
+@@ -220,34 +285,34 @@
+   
+   DATA_TYPE *x1        = x          + points      - 8;
+   DATA_TYPE *x2        = x          + (points>>1) - 8;
+-  REG_TYPE   r0;
+-  REG_TYPE   r1;
++  double r0;
++  double r1;
+ 
+   do{
+     
+-               r0      = x1[6]      -  x2[6];
+-	       r1      = x1[7]      -  x2[7];
++               r0      = D(x1[6])   -  x2[6];
++	       r1      = D(x1[7])   -  x2[7];
+ 	       x1[6]  += x2[6];
+ 	       x1[7]  += x2[7];
+ 	       x2[6]   = MULT_NORM(r1 * T[1]  +  r0 * T[0]);
+ 	       x2[7]   = MULT_NORM(r1 * T[0]  -  r0 * T[1]);
+ 	       
+-	       r0      = x1[4]      -  x2[4];
+-	       r1      = x1[5]      -  x2[5];
++	       r0      = D(x1[4])   -  x2[4];
++	       r1      = D(x1[5])   -  x2[5];
+ 	       x1[4]  += x2[4];
+ 	       x1[5]  += x2[5];
+ 	       x2[4]   = MULT_NORM(r1 * T[5]  +  r0 * T[4]);
+ 	       x2[5]   = MULT_NORM(r1 * T[4]  -  r0 * T[5]);
+ 	       
+-	       r0      = x1[2]      -  x2[2];
+-	       r1      = x1[3]      -  x2[3];
++	       r0      = D(x1[2])   -  x2[2];
++	       r1      = D(x1[3])   -  x2[3];
+ 	       x1[2]  += x2[2];
+ 	       x1[3]  += x2[3];
+ 	       x2[2]   = MULT_NORM(r1 * T[9]  +  r0 * T[8]);
+ 	       x2[3]   = MULT_NORM(r1 * T[8]  -  r0 * T[9]);
+ 	       
+-	       r0      = x1[0]      -  x2[0];
+-	       r1      = x1[1]      -  x2[1];
++	       r0      = D(x1[0])   -  x2[0];
++	       r1      = D(x1[1])   -  x2[1];
+ 	       x1[0]  += x2[0];
+ 	       x1[1]  += x2[1];
+ 	       x2[0]   = MULT_NORM(r1 * T[13] +  r0 * T[12]);
+@@ -268,13 +333,13 @@
+   
+   DATA_TYPE *x1        = x          + points      - 8;
+   DATA_TYPE *x2        = x          + (points>>1) - 8;
+-  REG_TYPE   r0;
+-  REG_TYPE   r1;
++  double r0;
++  double r1;
+ 
+   do{
+     
+-               r0      = x1[6]      -  x2[6];
+-	       r1      = x1[7]      -  x2[7];
++               r0      = D(x1[6])   -  x2[6];
++	       r1      = D(x1[7])   -  x2[7];
+ 	       x1[6]  += x2[6];
+ 	       x1[7]  += x2[7];
+ 	       x2[6]   = MULT_NORM(r1 * T[1]  +  r0 * T[0]);
+@@ -282,8 +347,8 @@
+ 	       
+ 	       T+=trigint;
+ 	       
+-	       r0      = x1[4]      -  x2[4];
+-	       r1      = x1[5]      -  x2[5];
++	       r0      = D(x1[4])   -  x2[4];
++	       r1      = D(x1[5])   -  x2[5];
+ 	       x1[4]  += x2[4];
+ 	       x1[5]  += x2[5];
+ 	       x2[4]   = MULT_NORM(r1 * T[1]  +  r0 * T[0]);
+@@ -291,8 +356,8 @@
+ 	       
+ 	       T+=trigint;
+ 	       
+-	       r0      = x1[2]      -  x2[2];
+-	       r1      = x1[3]      -  x2[3];
++	       r0      = D(x1[2])   -  x2[2];
++	       r1      = D(x1[3])   -  x2[3];
+ 	       x1[2]  += x2[2];
+ 	       x1[3]  += x2[3];
+ 	       x2[2]   = MULT_NORM(r1 * T[1]  +  r0 * T[0]);
+@@ -300,8 +365,8 @@
+ 	       
+ 	       T+=trigint;
+ 	       
+-	       r0      = x1[0]      -  x2[0];
+-	       r1      = x1[1]      -  x2[1];
++	       r0      = D(x1[0])   -  x2[0];
++	       r1      = D(x1[1])   -  x2[1];
+ 	       x1[0]  += x2[0];
+ 	       x1[1]  += x2[1];
+ 	       x2[0]   = MULT_NORM(r1 * T[1]  +  r0 * T[0]);
+@@ -344,6 +409,7 @@
+   }
+ }
+ 
++
+ STIN void mdct_bitreverse(mdct_lookup *init, 
+ 			    DATA_TYPE *x){
+   int        n       = init->n;
+@@ -356,36 +422,37 @@
+     DATA_TYPE *x0    = x+bit[0];
+     DATA_TYPE *x1    = x+bit[1];
+ 
+-    REG_TYPE  r0     = x0[1]  - x1[1];
+-    REG_TYPE  r1     = x0[0]  + x1[0];
+-    REG_TYPE  r2     = MULT_NORM(r1     * T[0]   + r0 * T[1]);
+-    REG_TYPE  r3     = MULT_NORM(r1     * T[1]   - r0 * T[0]);
++    double r0     = D(x0[1])  - x1[1];
++    double r1     = D(x0[0])  + x1[0];
++    float  r2     = r1 * T[0] + r0 * T[1];
++    double r3     = r1 * T[1] - r0 * T[0];
++    float  s;
+ 
+ 	      w1    -= 4;
+ 
+-              r0     = HALVE(x0[1] + x1[1]);
+-              r1     = HALVE(x0[0] - x1[0]);
++              r0     = (D(x0[1]) + x1[1]) * .5f;
++              s      = (D(x0[0]) - x1[0]) * .5f;
+       
+-	      w0[0]  = r0     + r2;
+-	      w1[2]  = r0     - r2;
+-	      w0[1]  = r1     + r3;
+-	      w1[3]  = r3     - r1;
++	      w0[0]  = D(r2) + r0;
++	      w1[2]  = r0    - r2;
++	      w0[1]  = r3    + s;
++	      w1[3]  = r3    - s;
+ 
+               x0     = x+bit[2];
+               x1     = x+bit[3];
+ 
+-              r0     = x0[1]  - x1[1];
+-              r1     = x0[0]  + x1[0];
+-              r2     = MULT_NORM(r1     * T[2]   + r0 * T[3]);
+-              r3     = MULT_NORM(r1     * T[3]   - r0 * T[2]);
++              r0     = D(x0[1])  - x1[1];
++              r1     = D(x0[0])  + x1[0];
++              r2     = r1 * T[2] + r0 * T[3];
++              r3     = r1 * T[3] - r0 * T[2];
+ 
+-              r0     = HALVE(x0[1] + x1[1]);
+-              r1     = HALVE(x0[0] - x1[0]);
++              r0     = (D(x0[1]) + x1[1]) * .5f;
++              s      = (D(x0[0]) - x1[0]) * .5f;
+       
+-	      w0[2]  = r0     + r2;
+-	      w1[0]  = r0     - r2;
+-	      w0[3]  = r1     + r3;
+-	      w1[1]  = r3     - r1;
++	      w0[2]  = D(r2) + r0;
++	      w1[0]  = r0    - r2;
++	      w0[3]  = r3    + s;
++	      w1[1]  = r3    - s;
+ 
+ 	      T     += 4;
+ 	      bit   += 4;
+@@ -407,10 +474,10 @@
+ 
+   do{
+     oX         -= 4;
+-    oX[0]       = MULT_NORM(-iX[2] * T[3] - iX[0]  * T[2]);
+-    oX[1]       = MULT_NORM (iX[0] * T[3] - iX[2]  * T[2]);
+-    oX[2]       = MULT_NORM(-iX[6] * T[1] - iX[4]  * T[0]);
+-    oX[3]       = MULT_NORM (iX[4] * T[1] - iX[6]  * T[0]);
++    oX[0]       = MULT_NORM(-D(iX[2]) * T[3] - D(iX[0])  * T[2]);
++    oX[1]       = MULT_NORM(D(iX[0]) * T[3] - D(iX[2])  * T[2]);
++    oX[2]       = MULT_NORM(-D(iX[6]) * T[1] - D(iX[4])  * T[0]);
++    oX[3]       = MULT_NORM(D(iX[4]) * T[1] - D(iX[6])  * T[0]);
+     iX         -= 8;
+     T          += 4;
+   }while(iX>=in);
+@@ -421,10 +488,10 @@
+ 
+   do{
+     T          -= 4;
+-    oX[0]       =  MULT_NORM (iX[4] * T[3] + iX[6] * T[2]);
+-    oX[1]       =  MULT_NORM (iX[4] * T[2] - iX[6] * T[3]);
+-    oX[2]       =  MULT_NORM (iX[0] * T[1] + iX[2] * T[0]);
+-    oX[3]       =  MULT_NORM (iX[0] * T[0] - iX[2] * T[1]);
++    oX[0]       =  MULT_NORM(D(iX[4]) * T[3] + D(iX[6]) * T[2]);
++    oX[1]       =  MULT_NORM(D(iX[4]) * T[2] - D(iX[6]) * T[3]);
++    oX[2]       =  MULT_NORM(D(iX[0]) * T[1] + D(iX[2]) * T[0]);
++    oX[3]       =  MULT_NORM(D(iX[0]) * T[0] - D(iX[2]) * T[1]);
+     iX         -= 8;
+     oX         += 4;
+   }while(iX>=in);
+@@ -443,17 +510,17 @@
+     do{
+       oX1-=4;
+ 
+-      oX1[3]  =  MULT_NORM (iX[0] * T[1] - iX[1] * T[0]);
+-      oX2[0]  = -MULT_NORM (iX[0] * T[0] + iX[1] * T[1]);
++      oX1[3]  =  MULT_NORM(D(iX[0]) * T[1] - D(iX[1]) * T[0]);
++      oX2[0]  = -MULT_NORM(D(iX[0]) * T[0] + D(iX[1]) * T[1]);
+ 
+-      oX1[2]  =  MULT_NORM (iX[2] * T[3] - iX[3] * T[2]);
+-      oX2[1]  = -MULT_NORM (iX[2] * T[2] + iX[3] * T[3]);
++      oX1[2]  =  MULT_NORM(D(iX[2]) * T[3] - D(iX[3]) * T[2]);
++      oX2[1]  = -MULT_NORM(D(iX[2]) * T[2] + D(iX[3]) * T[3]);
+ 
+-      oX1[1]  =  MULT_NORM (iX[4] * T[5] - iX[5] * T[4]);
+-      oX2[2]  = -MULT_NORM (iX[4] * T[4] + iX[5] * T[5]);
++      oX1[1]  =  MULT_NORM(D(iX[4]) * T[5] - D(iX[5]) * T[4]);
++      oX2[2]  = -MULT_NORM(D(iX[4]) * T[4] + D(iX[5]) * T[5]);
+ 
+-      oX1[0]  =  MULT_NORM (iX[6] * T[7] - iX[7] * T[6]);
+-      oX2[3]  = -MULT_NORM (iX[6] * T[6] + iX[7] * T[7]);
++      oX1[0]  =  MULT_NORM(D(iX[6]) * T[7] - D(iX[7]) * T[6]);
++      oX2[3]  = -MULT_NORM(D(iX[6]) * T[6] + D(iX[7]) * T[7]);
+ 
+       oX2+=4;
+       iX    +=   8;
+--- a/lib/window.c
++++ b/lib/window.c
+@@ -30,11 +30,9 @@
+     {
+     
+       for(i=0;i<left;i++){
+-	float x=(i+.5f)/left*M_PI/2.;
+-	x=sin(x);
+-	x*=x;
+-	x*=M_PI/2.f;
+-	x=sin(x);
++	/* setup.exe 0x4492d0: a float pi, double expressions */
++	double x=sin(((i+.5)/left)*(double)3.1415926536f*.5);
++	x=sin(x*x*(double)1.5707963268f);
+ 	ret[i]=x;
+       }
+     }
+--- a/lib/sharedbook.c
++++ b/lib/sharedbook.c
+@@ -207,7 +207,7 @@
+ 	  for(k=0;k<b->dim;k++){
+ 	    int index= (j/indexdiv)%quantvals;
+ 	    float val=b->quantlist[index];
+-	    val=fabs(val)*delta+mindel+last;
++	    val=fabs(val)*(double)delta+last+mindel; /* setup.exe 0x4433d0 adds in this order, in double */
+ 	    if(b->q_sequencep)last=val;	  
+ 	    if(sparsemap)
+ 	      r[sparsemap[count]*b->dim+k]=val;
+@@ -227,7 +227,7 @@
+ 	  
+ 	  for(k=0;k<b->dim;k++){
+ 	    float val=b->quantlist[j*b->dim+k];
+-	    val=fabs(val)*delta+mindel+last;
++	    val=fabs(val)*(double)delta+last+mindel; /* setup.exe 0x4433d0 adds in this order, in double */
+ 	    if(b->q_sequencep)last=val;	  
+ 	    if(sparsemap)
+ 	      r[sparsemap[count]*b->dim+k]=val;

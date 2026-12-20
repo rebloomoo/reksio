@@ -1,0 +1,37 @@
+# build outputs: binaries, packed game data, caches
+build/
+build-web/
+dist/
+# the github pages site, a checkout of the gh-pages branch (tools/pages.sh)
+/site/
+
+# original games and their parts, never committed
+/RiKN-*/
+/RiKwA-*/
+/RiWC-*/
+/RiC-*/
+/RiU-*/
+/RiSP-*/
+*.iso
+*.dll
+*.exe
+wav.snd
+
+# reverse engineering projects
+*.gpr
+*.rep/
+/ghidra-work/
+
+# local files
+.cert/
+.claude/
+.vscode/
+.idea/
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+__pycache__/
+*.pyc
+*.log
+*.swp

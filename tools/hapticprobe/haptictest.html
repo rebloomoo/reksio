@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>haptic test</title>
+<style>
+  html, body { margin: 0; background: #111; color: #eee; font: 16px system-ui, sans-serif; }
+  body { padding: 12px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  h1 { font-size: 18px; margin: 4px 0 12px; }
+  .row { position: relative; display: block; margin: 0 0 10px; padding: 18px 14px; background: #2c2c2e; border-radius: 10px;
+         min-height: 44px; overflow: hidden; -webkit-tap-highlight-color: transparent; }
+  .row b { display: block; }
+  .row span { display: block; color: #9f9; font-size: 13px; margin-top: 4px; }
+  .hidden { position: fixed; left: -100px; top: -100px; width: 1px; height: 1px; opacity: 0; }
+  /* over the whole row, the real tap lands on the native switch */
+  .under { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0.01; }
+  .noprevent { touch-action: manipulation; }
+  .prevent { touch-action: none; }
+  #ver { color: #888; font-size: 12px; margin-bottom: 10px; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>haptic test: tap each row, note which you feel</h1>
+<div id="ver"></div>
+<div id="rows"></div>
+<script>
+  document.getElementById('ver').textContent = navigator.userAgent + ' | vibrate ' + ('vibrate' in navigator);
+  var rows = document.getElementById('rows'), serial = 0;
+  function hiddenSwitch() {
+    var label = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox';
+    box.setAttribute('switch', '');
+    label.className = 'hidden';
+    label.appendChild(box);
+    document.body.appendChild(label);
+    return { label: label, box: box };
+  }
+  function row(n, title, cls) {
+    var el = document.createElement('div'), says = document.createElement('span'), count = 0;
+    el.className = 'row ' + (cls || '');
+    el.innerHTML = '<b>' + n + '. ' + title + '</b>';
+    el.appendChild(says);
+    says.textContent = 'not run';
+    rows.appendChild(el);
+    el.ran = function (what) { says.textContent = what + ' ran ' + (++count) + ' times'; };
+    return el;
+  }
+  function stop(el) {
+    el.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });
+  }
+
+  // 1 a real tap on a visible label
+  (function () {
+    var el = document.createElement('label'), box = document.createElement('input'), says = document.createElement('span'), count = 0;
+    el.className = 'row';
+    el.innerHTML = '<b>1. real tap on a visible switch label</b>';
+    box.type = 'checkbox';
+    box.setAttribute('switch', '');
+    el.appendChild(box);
+    el.appendChild(says);
+    says.textContent = 'not run';
+    box.addEventListener('change', function () { says.textContent = 'change ran ' + (++count) + ' times, checked ' + box.checked; });
+    rows.appendChild(el);
+  })();
+
+  // the same calls from each event, with and without the page's touchstart cancel
+  [['touchend', 2], ['pointerup', 3], ['click', 4]].forEach(function (v) {
+    var s = hiddenSwitch(), el = row(v[1], 'label.click() from ' + v[0] + ', no preventDefault', 'noprevent');
+    el.addEventListener(v[0], function () { s.label.click(); el.ran(v[0]); });
+  });
+  (function () {
+    var s = hiddenSwitch(), el = row(5, 'checkbox toggled directly (box.click) from touchend', 'noprevent');
+    el.addEventListener('touchend', function () { s.box.click(); el.ran('touchend'); });
+  })();
+  [['touchstart', '6a'], ['pointerdown', '6b']].forEach(function (v) {
+    var s = hiddenSwitch(), el = row(v[1], 'label.click() from ' + v[0] + ', no preventDefault', 'noprevent');
+    el.addEventListener(v[0], function () { s.label.click(); el.ran(v[0]); });
+  });
+  [['touchend', '6c'], ['pointerup', '6d'], ['pointerdown', '6e']].forEach(function (v) {
+    var s = hiddenSwitch(), el = row(v[1], 'label.click() from ' + v[0] + ', WITH preventDefault on touchstart (as the controls are now)', 'prevent');
+    stop(el);
+    el.addEventListener(v[0], function () { s.label.click(); el.ran(v[0]); });
+  });
+
+  // 7 the native switch under the finger
+  (function () {
+    var el = row(7, 'transparent native switch over the whole row, real tap', 'noprevent');
+    var label = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox';
+    box.setAttribute('switch', '');
+    box.className = 'under';
+    label.appendChild(box);
+    el.appendChild(label);
+    box.addEventListener('change', function () { el.ran('change'); });
+  })();
+
+  // 9 ios-vibrator-pro-max's clickable: a label over the element, a clip holding the switch, nothing cancelled
+  (function () {
+    var el = row(9, 'the repo\'s method: label over the row, switch in a see-through clip, real tap', 'prevent');
+    var label = document.createElement('label'), clip = document.createElement('div'), box = document.createElement('input');
+    label.style.cssText = 'position:absolute;inset:0;z-index:2';
+    clip.style.cssText = 'width:100%;height:100%;overflow:hidden;opacity:0';
+    box.type = 'checkbox';
+    box.setAttribute('switch', '');
+    box.style.cssText = 'position:absolute;width:100%;height:100%;top:50%;left:50%;transform:translate(-50%,-50%);touch-action:none;margin:0';
+    clip.appendChild(box);
+    label.appendChild(clip);
+    el.appendChild(label);
+    box.addEventListener('change', function () { el.ran('change'); });
+  })();
+  // 10 the same, and a press after it: does the lift's real click allow label.click() at the next press (tap fast, then slow)
+  (function () {
+    var s = hiddenSwitch(), el = row(10, 'as 9, plus label.click() from pointerdown: fast taps should tick twice each, slow ones once', 'prevent');
+    var label = document.createElement('label'), box = document.createElement('input');
+    label.style.cssText = 'position:absolute;inset:0;z-index:2;opacity:0';
+    box.type = 'checkbox';
+    box.setAttribute('switch', '');
+    box.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;margin:0;touch-action:none';
+    label.appendChild(box);
+    el.appendChild(label);
+    label.addEventListener('pointerdown', function () { s.label.click(); el.ran('pointerdown'); });
+  })();
+
+  // 11 a second finger's tap while the first holds: hold the left half, tap the right
+  (function () {
+    var el = row(11, 'hold the left half with one finger, tap the right half: native switch and box.click() on lift', 'prevent');
+    ['left:0', 'right:0'].forEach(function (side) {
+      var label = document.createElement('label'), box = document.createElement('input');
+      label.style.cssText = 'position:absolute;top:0;bottom:0;width:50%;z-index:2;opacity:0;' + side;
+      box.type = 'checkbox';
+      box.setAttribute('switch', '');
+      box.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;margin:0;touch-action:none';
+      label.appendChild(box);
+      el.appendChild(label);
+      box.addEventListener('change', function () { el.ran('change'); });
+      label.addEventListener('touchend', function (e) { if (e.touches.length) box.click(); });
+    });
+  })();
+
+  // 8 android
+  (function () {
+    var el = row(8, 'navigator.vibrate(5), from pointerdown');
+    el.addEventListener('pointerdown', function () {
+      el.ran('vibrate returned ' + (navigator.vibrate ? navigator.vibrate(5) : 'none') + ',');
+    });
+  })();
+</script>
+</body>
+</html>

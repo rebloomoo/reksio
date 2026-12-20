@@ -1,0 +1,51 @@
+# paths whose change re-runs the 77-config rtype matrix in the gate.
+# one glob per line, matched against the repo path (fnmatch: * also crosses /).
+# tools/newtonpaths.py BASE lists the changed paths that match; the gate uses the last published commit.
+
+# newton port and its x87/float model
+src/objects/newton_rikwa.*
+src/objects/newton_crt_pow.h
+src/objects/x87_math.h
+src/objects/inertia_*
+src/objects/vector.*
+src/engine/collision*
+
+# msvcr80 crt math newton uses (_ftol, pow, sqrt, sin/cos, atan, asin)
+src/engine/crt*
+src/objects/msvcr80_*
+
+# random generator
+src/engine/random.*
+src/objects/rand.*
+
+# script double/math runners
+src/script/value.*
+src/script/interp.*
+src/objects/variable.*
+
+# timer and tick loop
+src/engine/timers*
+src/objects/timer.*
+src/engine/engine.*
+src/engine/runtime.*
+src/main.cpp
+
+# rtype path and the physics script objects, with the traces the matrix compares
+src/objects/object.*
+src/objects/sequence.*
+src/script/methodids_rikwa.cpp
+src/engine/game_rikwa.cpp
+
+# trace / physcmp tooling and newton tests
+tools/winetrace/*
+tools/newton_wasm_check.sh
+tests/newton_replay.h
+tests/data/rtype_*
+tests/shell/winetrace*
+
+# compiler flags
+CMakeLists.txt
+*/CMakeLists.txt
+*.cmake
+cmake/*
+*toolchain*

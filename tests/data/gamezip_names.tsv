@@ -1,0 +1,25 @@
+# a dropped zip's file names and whether they are a game's data (src/platform/dropzip.h isGameData, web/disc.js
+# isGameData): read by tests/test_dropzip.cpp and tests/web/disc_test.js, so the two say the same.
+# a line: "game" or "not", a tab, the names joined by '|'
+game	dane/Application.def|dane/Main/Main.cnv
+game	RiKN/dane/application.def|RiKN/bloomoodll.dll|RiKN/nemo.exe
+game	RiKwA-Patched/BlooMooDLL.dll
+game	UFO/PIKLIB71.DLL|UFO/data/x.img
+game	Gra/dane/Main/kursor.ann
+game	a/b/c/dane/application.def
+game	dpiklib.dll
+game	__MACOSX/._x|dane/Application.def
+not	common/save/slot1.dta|.bloomoo-game
+not	rikn-save-20261117-1200/common/save/slot1.dta|rikn-save-20261117-1200/.bloomoo-game
+not	.bloomoo-game|dane/application.def
+not	bloomoo-data.json|.bloomoo-game|saves/rikn/common/save/a.dta
+not	state.json|state.bin|thumb.webp
+not	state.json|memory.bin
+not	x/state.json|x/state.bin|x/dane/application.def
+not	nemo.ini|common/save/global_info.dta|common/save/slot1FREE.dta
+not	readme.txt|setup.exe
+not	piklib.dll|bloomoo.dll
+not	dane.def|xdane/application.def|application.def
+not	__MACOSX/dane/._x.ann|__MACOSX/._dane
+not	._kursor.ann
+not	

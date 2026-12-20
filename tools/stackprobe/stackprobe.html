@@ -1,0 +1,190 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>stack probe</title>
+<style>
+html,body{background:#111;color:#eee;margin:0}
+body{font:18px/1.35 ui-monospace,Menlo,monospace;padding:12px;padding-bottom:60px}
+h1{font-size:22px;margin:0 0 8px}
+#o div{margin:0 0 3px}
+.big{font-size:26px;color:#7f7;font-weight:bold}
+.head{color:#fc6;margin-top:10px}
+.bad{color:#f77}
+</style></head><body>
+<h1>stack probe</h1>
+<div id="status" class="big">measuring...</div>
+<div id="o"></div>
+<script>
+// everything measured runs here and again inside a worker: this text goes to the worker as it is.
+// a stack that ends is a RangeError (or a RuntimeError in some engines), caught and counted
+function probeCode() {
+  // (func (param i32) (local i64 * k)): counts, touches its locals, calls itself, reads them back,
+  // so they stay in the frame in every tier
+  function moduleBytes(k) {
+    function leb(n) { var o = []; do { var b = n & 127; n >>>= 7; if (n) b |= 128; o.push(b); } while (n); return o; }
+    function sec(id, c) { return [id].concat(leb(c.length), c); }
+    var c = [];
+    if (k) c = c.concat([1], leb(k), [0x7e]); else c = [0];
+    var body = [];
+    // depth = depth + 1
+    body.push(0x23, 0, 0x41, 1, 0x6a, 0x24, 0);
+    // if (n == 0) return
+    body.push(0x20, 0, 0x45, 0x04, 0x40, 0x0f, 0x0b);
+    for (var i = 0; i < k; i++) {
+      var l = leb(i + 1);
+      body = body.concat([0x20], l, [0x42, 1, 0x7c, 0x21], l);
+    }
+    // f(n - 1)
+    body.push(0x20, 0, 0x41, 1, 0x6b, 0x10, 0);
+    for (var j = 0; j < k; j++) body = body.concat([0x20], leb(j + 1), [0x24, 1]);
+    var code = c.concat(body, [0x0b]);
+    var mod = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
+    mod = mod.concat(sec(1, [1, 0x60, 1, 0x7f, 0]));
+    mod = mod.concat(sec(3, [1, 0]));
+    mod = mod.concat(sec(6, [2, 0x7f, 1, 0x41, 0, 0x0b, 0x7e, 1, 0x42, 0, 0x0b]));
+    // exports: "f" func 0, "d" global 0
+    mod = mod.concat(sec(7, [2, 1, 0x66, 0, 0, 1, 0x64, 3, 0]));
+    var fn = leb(code.length).concat(code);
+    mod = mod.concat(sec(10, [1].concat(fn)));
+    return new Uint8Array(mod);
+  }
+  function deep(inst) {
+    inst.exports.d.value = 0;
+    var why = 'no end';
+    try { inst.exports.f(0x7fffffff); } catch (e) { why = e && e.name || String(e); }
+    return { depth: inst.exports.d.value, why: why };
+  }
+  function jsDepth() {
+    var n = 0;
+    function f() { n++; f(); }
+    try { f(); } catch (e) {}
+    return n;
+  }
+  var out = {};
+  out.js = [jsDepth(), jsDepth(), jsDepth()];
+  var kinds = [0, 64, 512], rows = [];
+  for (var i = 0; i < kinds.length; i++) {
+    var k = kinds[i];
+    var inst = new WebAssembly.Instance(new WebAssembly.Module(moduleBytes(k)), { });
+    var cold = deep(inst);
+    // warm: many shallow calls and time for a higher tier
+    try { for (var r = 0; r < 20000; r++) inst.exports.f(10); } catch (e) {}
+    var warm = deep(inst);
+    rows.push({ k: k, cold: cold.depth, warm: warm.depth, why: cold.why });
+  }
+  out.rows = rows;
+  // 1/depth is linear in the locals: frame = a + k * s, depth = budget / frame. with s = 8 bytes a
+  // slot (16 in an interpreter tier) the slope gives the budget
+  function budget(key) {
+    var a = rows[0][key], b = rows[2][key];
+    var slope = (1 / b - 1 / a) / (rows[2].k - rows[0].k);
+    return slope > 0 ? Math.round(8 / slope / 1024) : 0;
+  }
+  out.budgetColdKB = budget('cold');
+  return out;
+}
+
+function realCycle(factory, done) {
+  // one instance a measure: a stack that ended leaves the wasm's own state behind
+  function one(warmed, hop, next) {
+    factory({ print: function () {}, printErr: function () {} }).then(function (m) {
+      var why = 'ended by itself';
+      try {
+        // warmed: seconds of it, as a game that has been playing has it in its top tier
+        if (warmed) {
+          m._probeHopFrom(0);
+          var t0 = Date.now(), runs = 0;
+          while (Date.now() - t0 < warmed) { m._probeGo(); runs++; }
+        }
+        m._probeHopFrom(hop);
+        m._probeGo();
+      } catch (e) { why = e && e.name || String(e); }
+      next({ levels: m._probeDeepest(), frames: m._probeFrames(), why: why });
+    }).catch(function (e) { next({ levels: -1, frames: -1, why: String(e) }); });
+  }
+  one(0, -1, function (cold) {
+    one(50, -1, function (warm) {
+      one(8000, -1, function (hot) {
+        one(0, 8, function (hop) {
+          done({ cold: cold, warm: warm, hot: hot, hop: hop });
+        });
+      });
+    });
+  });
+}
+
+var LIB = 'stackprobe.js';
+var box = document.getElementById('o');
+function line(t, cls) { var d = document.createElement('div'); d.textContent = t; if (cls) d.className = cls; box.appendChild(d); }
+function showSynth(name, r) {
+  line(name, 'head');
+  line('js recursion depth ' + r.js.join(', '), 'big');
+  r.rows.forEach(function (x) { line('wasm ' + x.k + ' locals: cold ' + x.cold + ', warm ' + x.warm + ' (' + x.why + ')'); });
+  // warm code drops slots, its slope says nothing: its depths stay above for what they are
+  line('budget about ' + r.budgetColdKB + ' KB (cold, at 8 bytes a local)', 'big');
+}
+function showReal(name, r) {
+  line(name, 'head');
+  function t(l, x) {
+    var over = x.why === 'ended by itself' ? ' guard ended it, stack has more' : ' stack ended (' + x.why + ')';
+    line(l + ': ' + x.levels + ' levels, ' + x.frames + ' frames,' + over, 'big');
+  }
+  t('script cycle, plain, cold', r.cold);
+  t('plain, warm', r.warm);
+  t('plain, 8 s hot', r.hot);
+  t('with the hop', r.hop);
+}
+line(navigator.userAgent);
+line('isolated ' + self.crossOriginIsolated + '  jspi ' + (typeof WebAssembly.Suspending !== 'undefined' || typeof WebAssembly.promising !== 'undefined') + '  sab ' + (typeof SharedArrayBuffer !== 'undefined'));
+
+function after(fn) { setTimeout(fn, 30); }
+function finish() { document.getElementById('status').textContent = 'done: take a screenshot'; }
+function step(t) { document.getElementById('status').textContent = t; }
+
+function workerPart(next) {
+  var base = location.href.replace(/[^\/]*$/, '');
+  var text = 'var probeCode=' + probeCode.toString() + ';var realCycle=' + realCycle.toString() + ';' +
+    (qs.get('only') === 'worker' ? '' : 'try{postMessage({synth:probeCode()})}catch(e){postMessage({synthErr:String(e)})}') +
+    'try{importScripts(' + JSON.stringify(base + LIB) + ');' +
+    'realCycle(function(o){o.locateFile=function(f){return ' + JSON.stringify(base) + '+f};return StackProbe(o)},function(r){postMessage({real:r})})}' +
+    'catch(e){postMessage({real:null,err:String(e)})}';
+  var w, timer, ended = false;
+  function end() { if (ended) return; ended = true; clearTimeout(timer); if (w) w.terminate(); next(); }
+  try {
+    w = new Worker(URL.createObjectURL(new Blob([text], { type: 'text/javascript' })));
+  } catch (e) { line('no worker: ' + e, 'bad'); return next(); }
+  timer = setTimeout(function () { line('worker: no answer in 60 s', 'bad'); end(); }, 60000);
+  w.onerror = function (e) { line('worker error: ' + (e.message || e), 'bad'); end(); };
+  w.onmessage = function (e) {
+    if (e.data.synth) showSynth('worker', e.data.synth);
+    if (e.data.synthErr) line('worker: ' + e.data.synthErr, 'bad');
+    if ('real' in e.data) {
+      if (e.data.real) showReal('worker', e.data.real); else line('worker: ' + e.data.err, 'bad');
+      end();
+    }
+  };
+}
+
+// ?only=worker&lib=NAME: the bench for a build of stackprobe-NAME.js (a worker's stack ends in the
+// simulator where its main thread's doesn't)
+var qs = new URLSearchParams(location.search);
+if (qs.get('lib')) LIB = 'stackprobe-' + qs.get('lib') + '.js';
+if (qs.get('only') === 'worker') after(function () { workerPart(finish); });
+else after(function () {
+  try { showSynth('main thread', probeCode()); } catch (e) { line('main thread: ' + e, 'bad'); }
+  step('real script cycle...');
+  after(function () {
+    var s = document.createElement('script');
+    s.src = LIB;
+    s.onerror = function () { line(LIB + ' did not load', 'bad'); step('worker...'); after(function () { workerPart(finish); }); };
+    s.onload = function () {
+      realCycle(StackProbe, function (r) {
+        showReal('main thread', r);
+        step('worker...');
+        after(function () { workerPart(finish); });
+      });
+    };
+    document.head.appendChild(s);
+  });
+});
+</script>
+</body></html>

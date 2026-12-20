@@ -1,0 +1,2148 @@
+<!doctype html>
+<html style="background:#000;color-scheme:dark">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<style>html,body{background:#000}
+/* nothing on the page is ever selected, dragged or long pressed into a callout or a highlight */
+html,body,*,*::before,*::after{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none;-webkit-tap-highlight-color:transparent}</style>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<!-- every download of the page, tried again until it comes whole (web/net.js, put in here by buildweb.sh) -->
+<script>@NET@</script>
+<!-- the count behind the "downloading..." text (web/loading.js, put in here by buildweb.sh) -->
+<script>@LOADING@</script>
+<script>
+// ./buildweb.sh --debug: the scripts and the wasm are asked for by their content hash (?v=hash, the
+// page is always fresh), so a rebuild always gets through and the debug worker keeps what is unchanged
+var DEBUG = '@DEBUG@' === '1';
+var BUSTS = @BUSTS@;
+function busted(url) {
+  if (!DEBUG) return url;
+  var v = BUSTS[url.split('?')[0].split('/').pop()] || Date.now().toString(36) + Math.random().toString(36).slice(2);
+  return url + (url.indexOf('?') < 0 ? '?' : '&') + 'v=' + v;
+}
+// the games' indexes and manifests are there: a 404 for one of them is tried again
+BloomooNet.listed = @INDEXES@;
+// what the page's text counts against (web/loading.js), and what each of its own downloads must have
+var SIZES = @SIZES@;
+// (the launcher's files by their stored path, data/ in front of each)
+BloomooNet.sizes = SIZES.files || {};
+Object.keys(SIZES.launcher || {}).forEach(function (k) { BloomooNet.sizes['data/' + k] = SIZES.launcher[k]; });
+// the text's count, from the page's first download on (the text itself comes with the body); after a pick a
+// new one, afterPick
+var loading = BloomooLoading.create(SIZES, function (t) { if (self.loadingScreen) loadingScreen.say(t); }), afterPick = null;
+// which engine it will be, before the page knows (st: its threads are off)
+function mainGuess(st) {
+  var sab = false;
+  // (tests/web/memory_test.js reads the page's first "maximum: n, shared: true" as the engine's probe: not this one)
+  try { sab = !!new WebAssembly.Memory({ initial: 1, shared: true, maximum: 1 }); } catch (e) {}
+  return sab && (self.crossOriginIsolated || 'serviceWorker' in navigator) && !/[?&]nosw\b/.test(location.search) && !st ? 'game-mt' : 'game';
+}
+loading.plan(mainGuess(false), !/[?&]game=/.test(location.search));
+// the bytes of a download so far, whoever reads it (BloomooNet, the worker on a first visit, the engine's own
+// requests): a file whose size the build or the sender knows counts from its first byte
+function loadingCame(url, bytes, size) {
+  var p = String(url).split('?')[0].split('#')[0], i = p.indexOf('data/');
+  var name = decodeURIComponent(i >= 0 ? p.slice(i + 5) : p.split('/').pop() || p), to = afterPick || loading;
+  size = size || BloomooNet.sizeOf(p);
+  if (size) to.need(name, size);
+  to.got(name, bytes);
+}
+BloomooNet.moved = loadingCame;
+// on a first visit the worker downloads what the page then starts from, and says how far
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) {
+  if (e.data && e.data.loading) loadingCame(e.data.loading, e.data.loaded, e.data.total);
+});
+// the page's own scripts come through BloomooNet.order, in their order; the blocks that need them
+// are type="text/x-after" and run in their places
+BloomooNet.order('noswipe.js', busted('noswipe.js'));
+</script>
+<script>
+// the page never moves and never zooms, from the first moment (a touch can come before the rest
+// of the page has run): no pull to refresh, no rubber band, no pan; no pinch (ios's gesture
+// events, it ignores user-scalable=no), no double tap zoom, no ctrl + wheel or ctrl +/-/0
+// the one exception: the save box's list and panel scroll with a finger (web/saves.js), and only while one of them
+// has somewhere to go that way. a scroller at its end, or one with nothing to scroll, would hand the swipe on to
+// the page: ios safari moves the whole page then, overscroll-behavior or not
+// where the page's pointer is, a mouse's or a finger's, across the game's restarts in this page: a loaded state
+// leaves the game's mouse there (app_main.cpp)
+self.bloomooPointer = null;
+['pointermove', 'pointerdown'].forEach(function (t) {
+  window.addEventListener(t, function (e) { self.bloomooPointer = { x: e.clientX, y: e.clientY }; }, { capture: true, passive: true });
+});
+var swipeY = null, tapAt = null;
+document.addEventListener('touchstart', function (e) {
+  swipeY = e.touches.length === 1 ? e.touches[0].clientY : null;
+  tapAt = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+}, { capture: true, passive: true });
+document.addEventListener('touchmove', function (e) {
+  var t = e.target, y = e.touches.length === 1 ? e.touches[0].clientY : null, dy = y !== null && swipeY !== null ? y - swipeY : 0;
+  swipeY = y;
+  // a finger on one of the box's buttons that has not gone further than a tap's wobble: its moves are let be. ios
+  // gives a touch whose move was cancelled no click, and a real finger always wobbles a little: a slot's "load"
+  // (a click's) did nothing while the list had nowhere to scroll
+  if (tapAt && y !== null && t && t.closest && t.closest('#savebox button') &&
+      Math.hypot(e.touches[0].clientX - tapAt.x, y - tapAt.y) < 10) return;
+  // the innermost of them only (overscroll-behavior:contain hands nothing on to the panel). the finger going down
+  // shows what is above (scrollTop goes down), going up what is below
+  var el = t && t.closest ? t.closest('#savebox .states, #savebox .panel') : null;
+  var room = el ? el.scrollHeight - el.clientHeight : 0;
+  if (el && y !== null && room > 1 && (dy > 0 ? el.scrollTop > 0 : dy < 0 ? el.scrollTop < room - 1 : true)) return;
+  e.preventDefault();
+}, { passive: false });
+['gesturestart', 'gesturechange', 'gestureend'].forEach(function (t) {
+  document.addEventListener(t, function (e) { e.preventDefault(); }, { passive: false });
+});
+document.addEventListener('dblclick', function (e) { e.preventDefault(); }, { passive: false });
+window.addEventListener('wheel', function (e) { if (e.ctrlKey || e.metaKey) e.preventDefault(); }, { passive: false });
+window.addEventListener('keydown', function (e) {
+  if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '0', '_'].indexOf(e.key) >= 0) e.preventDefault();
+}, true);
+// and nothing is selected, dragged or given a context menu: no selection, no loupe, no edit menu
+['selectstart', 'contextmenu', 'dragstart'].forEach(function (t) {
+  document.addEventListener(t, function (e) { e.preventDefault(); }, { passive: false });
+});
+document.addEventListener('selectionchange', function () {
+  var s = document.getSelection();
+  if (s && s.rangeCount) s.removeAllRanges();
+});
+// (the page's margins too: fingers of a gesture land there, ios has nothing to do with them)
+// a quick second touch held down on the game makes ios select (its share menu and highlight, seen in the
+// simulator). what lands on the game's canvas is cancelled at once: the pointer events it runs on still come,
+// the sound still wakes at the lift. nothing else is touched: the save box needs its clicks
+document.addEventListener('touchstart', function (e) {
+  if (e.target && (e.target.id === 'canvas' || e.target === document.documentElement || e.target === document.body)) e.preventDefault();
+}, { passive: false, capture: true });
+// a selection that got through anyway goes as the finger lifts
+['touchend', 'touchcancel'].forEach(function (t) {
+  document.addEventListener(t, function () {
+    var s = document.getSelection();
+    if (s && s.rangeCount) s.removeAllRanges();
+  }, { passive: true, capture: true });
+});
+// a scroll that happens anyway (ios scrolls a focused element into view, the taller home screen
+// layout below) goes straight back
+window.addEventListener('scroll', function () { if (scrollX || scrollY) scrollTo(0, 0); }, { passive: true });
+</script>
+<title>@PAGETITLE@</title>
+<!-- installable: fullscreen on android, standalone under a see-through status bar on ios -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="apple-touch-icon-precomposed" sizes="180x180" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="@SHORT@">
+<!-- the launch image on ios: black everywhere (tools/blacksplash.py --tags), and a screen the list
+     doesn't name gets one made here for its own size (points aren't published for every phone) -->
+<script>
+(function () {
+  // only safari on ios reads it, and only when adding to the home screen. two canvases of the whole
+  // screen and their pngs are real work on the main thread: not in the installed app, and not while the
+  // page is starting
+  var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!ios || navigator.standalone === true) return;
+  setTimeout(function () {
+  try {
+    var w = Math.min(screen.width, screen.height), h = Math.max(screen.width, screen.height), r = window.devicePixelRatio || 1;
+    [[w, h, 'portrait'], [h, w, 'landscape']].forEach(function (s) {
+      var c = document.createElement('canvas');
+      c.width = Math.round(s[0] * r);
+      c.height = Math.round(s[1] * r);
+      var g = c.getContext('2d');
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, c.width, c.height);
+      var l = document.createElement('link');
+      l.rel = 'apple-touch-startup-image';
+      l.media = '(device-width: ' + w + 'px) and (device-height: ' + h + 'px) and (-webkit-device-pixel-ratio: ' + r + ') and (orientation: ' + s[2] + ')';
+      l.href = c.toDataURL('image/png');
+      document.head.appendChild(l);
+    });
+  } catch (e) {}
+  }, 3000);
+})();
+</script>
+<link rel="apple-touch-startup-image" href="splash-640x1136.png" media="(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-1136x640.png" media="(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-750x1334.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-1334x750.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1242x2208.png" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2208x1242.png" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1125x2436.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2436x1125.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-828x1792.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-1792x828.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1242x2688.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2688x1242.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1170x2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2532x1170.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1179x2556.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2556x1179.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1284x2778.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2778x1284.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1290x2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2796x1290.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1206x2622.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2622x1206.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2868x1320.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1260x2736.png" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2736x1260.png" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1536x2048.png" media="(device-width: 768px) and (device-height: 1024px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2048x1536.png" media="(device-width: 768px) and (device-height: 1024px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1620x2160.png" media="(device-width: 810px) and (device-height: 1080px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2160x1620.png" media="(device-width: 810px) and (device-height: 1080px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1488x2266.png" media="(device-width: 744px) and (device-height: 1133px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2266x1488.png" media="(device-width: 744px) and (device-height: 1133px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1640x2360.png" media="(device-width: 820px) and (device-height: 1180px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2360x1640.png" media="(device-width: 820px) and (device-height: 1180px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1668x2224.png" media="(device-width: 834px) and (device-height: 1112px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2224x1668.png" media="(device-width: 834px) and (device-height: 1112px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1668x2388.png" media="(device-width: 834px) and (device-height: 1194px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2388x1668.png" media="(device-width: 834px) and (device-height: 1194px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-1668x2420.png" media="(device-width: 834px) and (device-height: 1210px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2420x1668.png" media="(device-width: 834px) and (device-height: 1210px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-2048x2732.png" media="(device-width: 1024px) and (device-height: 1366px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2732x2048.png" media="(device-width: 1024px) and (device-height: 1366px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<link rel="apple-touch-startup-image" href="splash-2064x2752.png" media="(device-width: 1032px) and (device-height: 1376px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="splash-2752x2064.png" media="(device-width: 1032px) and (device-height: 1376px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)">
+<style>
+html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;touch-action:none;
+  -webkit-text-size-adjust:100%;text-size-adjust:100%;
+  position:fixed;left:0;top:0;
+  overscroll-behavior:none;overscroll-behavior-x:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+  -webkit-tap-highlight-color:transparent}
+/* sdl sizes it to the whole page (under the status bar and the home indicator); the engine
+   keeps the picture inside the safe area itself */
+canvas{position:fixed;left:0;top:0;display:block;image-rendering:pixelated;outline:none}
+/* the file being downloaded, over the page's corner (not the game picture) */
+#dl{position:fixed;left:env(safe-area-inset-left);top:env(safe-area-inset-top);z-index:10;display:none;
+  padding:1px 5px;color:#fff;font:11px/1.4 ui-monospace,Menlo,monospace;
+  pointer-events:none;white-space:nowrap}
+/* ios home screen apps under a see-through status bar end the page short of the screen bottom
+   by the status bar's height; this lets it reach down to the edge */
+html{min-height:calc(100% + env(safe-area-inset-top))}
+body{min-height:100%}
+/* ios home screen app: ios ends the viewport above the home indicator, but the document may
+   run down to the screen's edge; the canvas sits in the document instead of being fixed to the
+   viewport, so the game reaches the bottom of the screen (data-app is set by the page) */
+html[data-app],html[data-app] body{position:static;height:auto;overflow:visible}
+html[data-app]{min-height:calc(100% + env(safe-area-inset-top) + env(safe-area-inset-bottom))}
+html[data-app] canvas{position:absolute}
+/* sizes and insets, shown with the debug overlay (F1 / three finger tap) */
+#diag{position:fixed;right:env(safe-area-inset-right);top:env(safe-area-inset-top);z-index:10;display:none;
+  padding:2px 6px;background:rgba(0,0,0,.6);color:#fff;font:10px/1.35 ui-monospace,Menlo,monospace;
+  pointer-events:none;white-space:pre}
+/* before the first picture and after a pick: drawn in the very middle of what is visible, whatever
+   the toolbars do */
+#loading{position:fixed !important;left:0;top:0;width:100vw;height:100vh;height:100dvh;z-index:5;pointer-events:none}
+/* only measured: the engine keeps the picture out of the notch / home bar / status bar */
+#safearea{position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<script>
+// before the first picture and after a pick: the text over the page (#loading), on <html> as the helpers below are
+// (sdl hides everything in the body but the canvas). first in the body, before the page's long script has come
+var loadingEl = document.createElement('canvas');
+loadingEl.id = 'loading';
+document.documentElement.appendChild(loadingEl);
+// the text, in the launcher's own letters at the size the copyright line has in the picture (they are
+// the font's, tools/mkfont.py: the wasm with the real font is not there yet), its ink in the middle
+var loadingScreen = (function () {
+  var G = @GLYPHS@, img = new Image(), text = '', blackOn = false, gone = false;
+  var digit = 0;
+  for (var d = 0; d < 10; d++) digit = Math.max(digit, G.glyphs[d][0]);
+  // digits all take one width, so the text does not shift as they change
+  function adv(c) { return /\d/.test(c) ? digit : G.glyphs[c][0]; }
+  function inset(c) { return /\d/.test(c) ? Math.floor((digit - G.glyphs[c][0]) / 2) : 0; }
+  function draw() {
+    if (gone) return;
+    var b = loadingEl.getBoundingClientRect(), r = window.devicePixelRatio || 1;
+    var w = Math.round(b.width * r), h = Math.round(b.height * r);
+    if (loadingEl.width !== w) loadingEl.width = w;
+    if (loadingEl.height !== h) loadingEl.height = h;
+    var g = loadingEl.getContext('2d');
+    g.clearRect(0, 0, w, h);
+    if (blackOn) { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); }
+    loadingEl.dataset.ink = '';
+    if (!text || !img.complete || !img.naturalWidth) return;
+    var s = Math.min(w / 800, h / 600);
+    g.imageSmoothingEnabled = s < 1;
+    var pen = 0, cs = text.split(''), ink0 = G.glyphs[cs[0]][1][0];
+    cs.forEach(function (c) { pen += adv(c); });
+    var last = cs[cs.length - 1], ink1 = pen - adv(last) + G.glyphs[last][1][1];
+    var x0 = (w - (ink1 - ink0) * s) / 2 - ink0 * s, y0 = (h - (G.bottom - G.top) * s) / 2 - G.top * s;
+    pen = 0;
+    cs.forEach(function (c) {
+      if (c !== ' ') {
+        var sx = G.letters.indexOf(c) * G.cell, dx = Math.round(x0 + (pen + inset(c) - 2) * s);
+        g.drawImage(img, sx, 0, G.cell, G.h, dx, Math.round(y0), Math.round(G.cell * s), Math.round(G.h * s));
+      }
+      pen += adv(c);
+    });
+    // what is on the screen now (the e2e's gap check reads it)
+    loadingEl.dataset.ink = text;
+  }
+  img.onload = draw;
+  img.src = 'data:image/png;base64,' + G.png;
+  window.addEventListener('resize', draw);
+  window.addEventListener('orientationchange', draw);
+  // at once, then once a frame: the count moves with every piece of a download, a tenth at a time
+  var due = false, late = false;
+  function soon() {
+    if (document.hidden) return draw();
+    if (due) { late = true; return; }
+    due = true;
+    draw();
+    requestAnimationFrame(function () {
+      due = false;
+      if (late) { late = false; soon(); }
+    });
+  }
+  var turn = 0;
+  var api = {
+    say: function (t) { text = t; loadingEl.textContent = t; soon(); },
+    // the text as it is in this frame, gone by the next (or soon, where no frame comes: a tab behind another).
+    // a pick meanwhile keeps its own text
+    last: function () {
+      var mine = ++turn;
+      function off() { if (turn === mine) api.hide(); }
+      draw();
+      requestAnimationFrame(off);
+      setTimeout(off, 100);
+    },
+    // after a pick: the launcher's picture goes at once, the text with it (afterPick). the engine has drawn that
+    // black itself, with the hand on it: only the text comes from here
+    black: function (inCanvas) { turn++; gone = false; blackOn = !inCanvas; text = ''; loadingEl.textContent = ''; loadingEl.style.display = ''; draw(); },
+    hide: function () { gone = true; text = ''; loadingEl.textContent = ''; loadingEl.style.display = 'none'; }
+  };
+  return api;
+})();
+// the page's first frame has the text, before any script of its own came: the count as it stands
+loading.nudge();
+// the picture is there: 100.0 with its first frame, gone by the next
+function loadingOver() {
+  (afterPick || loading).done();
+  loadingScreen.last();
+}
+</script>
+<script>
+var params = new URLSearchParams(location.search);
+// the retry page's way past the service worker: done its job once this page is here
+if (params.has('direct')) {
+  params.delete('direct');
+  var rest = params.toString();
+  history.replaceState(null, '', location.pathname + (rest ? '?' + rest : ''));
+}
+var args = ['--data', 'data'];
+if (params.get('scene')) args.push('--scene', params.get('scene'));
+if (params.get('speed')) args.push('--speed', params.get('speed'));
+if (params.get('events')) args.push('--events', params.get('events'));
+if (params.get('monkey')) args.push('--monkey', params.get('monkey'));
+var baseArgs = args.slice();
+// ?passstep=N: the game runs N passes of the stepped run from its first one and waits (the state checks)
+var firstPassStep = params.get('passstep');
+// safari 26.0 kills the page some 30 s into play with the threaded build, memory flat, and does not
+// with the single thread one; 27 is fine. so every webkit before 27 goes without threads, on ios and
+// macos. ?mt=1 or the threads setting on force asks for threads anyway, ?st=1 goes without. sw.js has the same rule
+function webkitBefore27(ua, jspi) {
+  if (!/AppleWebKit\//.test(ua) || /Chrome\/|Chromium\/|Android/.test(ua)) return false;
+  var v = /\bVersion\/(\d+)/.exec(ua);
+  if (v) return +v[1] < 27;
+  // chrome and firefox on ios: their webkit can't be told, the safe way
+  if (/\b(CriOS|FxiOS|EdgiOS|OPiOS|OPT)\//.test(ua)) return true;
+  // a home screen app has no Version token. JSPI came with 27: true on a 27.0 phone, false on 26.1
+  return !jspi;
+}
+// the launcher's settings (platform/settings.cpp), from this visit on: threads off (0) is the single thread build,
+// auto (-1, or none) as the browser allows, force (1) past the rule above as ?mt=1 is (the owner's choice: safari
+// below 27 may stop the page). an isolated page and shared memory it still needs
+var SETTINGS = (function () { try { return JSON.parse(localStorage.getItem('bloomooSettings') || '{}') || {}; } catch (e) { return {}; } })();
+var forceThreads = params.has('mt') || SETTINGS.threads === 1;
+var noThreads = params.has('nothreads') || params.has('st') || (!params.has('mt') && SETTINGS.threads === 0) ||
+  (!forceThreads && webkitBefore27(navigator.userAgent, typeof WebAssembly !== 'undefined' && 'Suspending' in WebAssembly));
+var Module_stackWatch;
+// debug builds put script errors on the screen (phones have no console at hand)
+if (DEBUG) (function () {
+  var box = null, lines = [];
+  function show(t) {
+    lines.push(String(t).slice(0, 900));
+    if (lines.length > 24) lines.shift();
+    if (!box) {
+      box = document.createElement('div');
+      box.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:20;max-height:70%;overflow:hidden;' +
+        'background:rgba(120,0,0,.85);color:#fff;font:11px/1.3 ui-monospace,Menlo,monospace;white-space:pre-wrap;' +
+        'padding:4px 6px;pointer-events:none';
+      document.documentElement.appendChild(box);
+    }
+    box.textContent = lines.join('\n');
+  }
+  // the wasm has no names in it: the symbol list buildweb.sh --debug puts beside it names the frames
+  // of a stack, also ones already on the bar. the frames as v8 and safari write them
+  var names = null;
+  function named(t) {
+    if (!names) return t;
+    return t.replace(/(?:[\w$.<>?]*@)?(?:\S*:)?wasm-function\[(\d+)\](?::0x[0-9a-f]+)?\)?|\$(\d+)@\[wasm code\]/g, function (m, a, b) {
+      var n = names[a || b];
+      return n ? n.replace(/std::__2::/g, '').replace(/bloomoo::/g, '').replace(/\(.*/, '').slice(0, 60) : m;
+    }).replace(/\n\s*(?:at )?/g, ' < ');
+  }
+  // asked for when the bar first says something, or 60 s on: 0.9 mb beside the wasm held every game's first picture
+  // about a second on an 8 mbit line (the debug page is the published one)
+  var symbolsOf = null;
+  function say(t) {
+    if (symbolsOf) fetchSymbols();
+    show(named(t));
+  }
+  window.debugSymbols = function (main) {
+    symbolsOf = main;
+    setTimeout(function () { if (symbolsOf) fetchSymbols(); }, 60000);
+  };
+  function fetchSymbols() {
+    var main = symbolsOf;
+    symbolsOf = null;
+    BloomooNet.get(main + '.symbols').then(function (b) { if (!b) throw 0; return new TextDecoder().decode(b); }).then(function (text) {
+      var map = {};
+      text.split('\n').forEach(function (l) { var i = l.indexOf(':'); if (i > 0) map[l.slice(0, i)] = l.slice(i + 1); });
+      names = map;
+      lines = lines.map(named);
+      if (box) box.textContent = lines.join('\n');
+    }).catch(function () {});
+  };
+  // a page that stops answering can't say so itself, not with the game in the middle of a pass: a
+  // worker tells the server (tools/serve.py prints the request), the bar has it if the page comes back
+  try {
+    var pulse = new Worker(URL.createObjectURL(new Blob([
+      'var last=Date.now(),told=0,what="";onmessage=function(e){last=Date.now();what=e.data};' +
+      'setInterval(function(){var ms=Date.now()-last;if(ms<5000){told=0;return}if(told&&ms<told*2)return;told=ms;' +
+      'fetch("stalled?ms="+ms+"&at="+encodeURIComponent(what)).catch(function(){})},1000);'
+    ], { type: 'text/javascript' })));
+    var beat = Date.now(), beatMs = 0, away = false, frameNow = 0, frameThen = 0;
+    // a hidden page's timers stop: no stall, and neither is the time around coming back
+    document.addEventListener('visibilitychange', function () { away = true; });
+    addEventListener('pagehide', function () { away = true; });
+    addEventListener('pageshow', function () { away = true; });
+    (function tick() { frameNow++; requestAnimationFrame(tick); })();
+    setInterval(function () {
+      var now = Date.now(), m = window.Module || {};
+      if (now - beat > 5000 && !document.hidden && !away) {
+        // the timers didn't run: if the game's clock and frames moved all the same, a browser's pause, not a hang
+        say('page stalled ' + Math.round((now - beat) / 1000) + ' s, game ms ' + beatMs + ' to ' + m.gameMs + ', frames ' + (frameNow - frameThen) +
+          ', held ' + (m._bloomoo_held ? m._bloomoo_held() : '-') + ', ' + (window.memLine ? memLine() : ''));
+      }
+      away = document.hidden;
+      beat = now;
+      beatMs = m.gameMs;
+      frameThen = frameNow;
+      pulse.postMessage('game ms ' + m.gameMs);
+    }, 500);
+  } catch (e) {}
+  // a bare "Script error." with no file is safari's own (the share sheet's scripts), not ours
+  window.addEventListener('error', function (e) {
+    if (!e.filename && !e.lineno && /^script error\.?$/i.test(e.message || '')) { console.log('muted: ' + e.message); return; }
+    if (foreign(e.filename) || foreign(e.message)) { console.log('not ours: ' + e.message); return; }
+    say('error: ' + e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
+  });
+  // what a browser extension throws into the page isn't ours
+  function foreign(text) {
+    return /(safari-web-extension|webkit-masked-url|chrome-extension|moz-extension):|runtime\.sendMessage/.test(text || '');
+  }
+  window.addEventListener('unhandledrejection', function (e) {
+    var t = String(e.reason && (e.reason.stack || e.reason.message) || e.reason);
+    if (foreign(t)) { console.log('not ours: ' + t); return; }
+    // safari's stack has no message in it
+    var r = e.reason, head = r && r.message && t.indexOf(r.message) < 0 ? (r.name || 'Error') + ': ' + r.message + '\n' : '';
+    // what this browser's stack holds, first as the stack gets cut off: wasm's own 8 mb is another
+    // stack and no help here
+    if (/call stack/i.test(t)) { var n = 0; try { (function f() { n++; f(); })(); } catch (x) {} say('js recursion depth here ' + n); }
+    say('rejection: ' + head + t);
+  });
+  var ce = console.error;
+  console.error = function () { var a = [].slice.call(arguments).join(' '); if (/abort|exception|error:|failed|cannot/i.test(a)) say(a); return ce.apply(console, arguments); };
+  window.debugShow = show;
+  // the memory line, for a phone: every 2 s the totals and their highs. a page ios killed tells
+  // nothing, so the last line is kept and comes up on the bar after the reload (pagehide marks
+  // a leaving that was asked for). ?memwatch keeps the line on the screen
+  // the line and the reload's reason belong to the page before only: both are taken once here. the
+  // reason (reloadPage) is kept in localStorage too, for good, but the bar no longer reads it from there:
+  // a reason of days ago came in front of every line after it
+  var memPeak = 0, memUsedPeak = 0, memStart = Date.now(), memEl = null, askedReload = '';
+  function ago(ms) { var s = Math.round(ms / 1000); return s < 120 ? s + ' s' : s < 7200 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h'; }
+  try {
+    var before = sessionStorage.getItem('bloomooMem'), beforeAt = +sessionStorage.getItem('bloomooMemAt') || 0;
+    var left = !!sessionStorage.getItem('bloomooMemLeft');
+    askedReload = sessionStorage.getItem('bloomooAsked') || '';
+    ['bloomooMem', 'bloomooMemAt', 'bloomooMemLeft', 'bloomooAsked'].forEach(function (k) { sessionStorage.removeItem(k); });
+    // how the page before ended: a reload it asked for (reloadPage: settings, a stuck start) with or without its
+    // pagehide, or no pagehide and nothing asked: the system took the page (ios's memory limit, a web
+    // process that crashed) and safari loaded it again
+    // only an end without pagehide comes up on the bar; an asked-for one that went as it should is in the console
+    if (before) {
+      var kind = askedReload ? 'asked-for reload (' + askedReload + ')' + (left ? '' : ', no pagehide') : left ? 'left (pagehide)' : 'killed: no pagehide, no reload asked for';
+      var ended = 'the page before ended: ' + kind + '; its last line, ' + (beforeAt ? ago(Date.now() - beforeAt) + ' ago' : 'age unknown') + ': ' + before;
+      if (left) console.log(ended); else show(ended);
+    }
+  } catch (e) {}
+  addEventListener('pagehide', function () { try { sessionStorage.setItem('bloomooMemLeft', '1'); } catch (e) {} });
+  function mb(n) { return Math.round(n / 104857.6) / 10; }
+  // frame times of the last seconds, for a phone
+  var gaps = [], gapLast = 0;
+  (function gap(t) {
+    if (gapLast) gaps.push(t - gapLast);
+    if (gaps.length > 600) gaps.shift();
+    gapLast = t;
+    requestAnimationFrame(gap);
+  })(0);
+  function frameLine() {
+    if (!gaps.length) return '';
+    var g = gaps.slice().sort(function (a, b) { return a - b; });
+    function at(x) { return Math.round(g[Math.floor((g.length - 1) * x)]); }
+    return ' frame ' + at(0.5) + ' p95 ' + at(0.95) + ' max ' + at(1);
+  }
+  window.memLine = function () {
+    var m = window.Module || {}, c = m.canvas, mem = m.memoryNow && m.memoryNow();
+    var size = mem && mem.buffer ? mem.buffer.byteLength : 0;
+    var used = m._bloomoo_mem_used ? m._bloomoo_mem_used() : 0, top = m._bloomoo_mem_top ? m._bloomoo_mem_top() : 0;
+    memPeak = Math.max(memPeak, top);
+    memUsedPeak = Math.max(memUsedPeak, used);
+    var ph = performance.memory ? ' jsheap ' + mb(performance.memory.usedJSHeapSize) : '';
+    var scene = m._bloomoo_scene && m.UTF8ToString ? m.UTF8ToString(m._bloomoo_scene()) : '-';
+    // and the board (plansza) it shows, "-" without one (platform/board.h): "ARCADE/paryz", "CUTSCENKI/00a_intro"
+    scene += '/' + (m._bloomoo_board && m.UTF8ToString ? m.UTF8ToString(m._bloomoo_board()) : '-');
+    // the last frames: the engine's ms and the present's, median and worst
+    var fs = m.frameStats || [], eng = [], pre = [];
+    for (var i = 0; i + 1 < fs.length; i += 2) { eng.push(fs[i]); pre.push(fs[i + 1]); }
+    function st(a) { if (!a.length) return '-'; a.sort(function (x, y) { return x - y; }); return a[a.length >> 1].toFixed(1) + '/' + a[a.length - 1].toFixed(1); }
+    scene += ' engine ' + st(eng) + ' present ' + st(pre) + ' ms';
+    // the sound out: the worklet's last half second (frames with sound, silent ones, ms mixed ahead, its rate)
+    var a = m.audioOutStat, ac = m.SDL3 && m.SDL3.audioContext;
+    scene += ' | build @BUILT@ ' + (m.threadNote || '') + ' unmute ' + (m.unmuteMode || '-') + ' | audio ' + (ac ? ac.state + ' ' + ac.sampleRate : 'none') +
+      (m.audioOutError ? ' worklet failed: ' + m.audioOutError : !m.audioOutNode ? ' no worklet' : a ?
+        ' worklet ' + a.had + '/' + a.silent + ' voices ' + a.voices + ' late ' + a.late + ' early ' + (a.early || 0) + ' back ' + (a.back || 0) + (performance.now() - m.audioOutStatAt > 1500 ? ' (stale)' : '') : ' worklet quiet');
+    // the user agent's tokens, not the os: safari 26 and up write a frozen "OS 18_6" whatever the system is
+    var uaToks = navigator.userAgent.match(/OS [\d_]+|Version\/[\d.]+/g) || [], uaVer = +((navigator.userAgent.match(/Version\/(\d+)/) || [])[1] || 0);
+    // this page's own start, and the reload it came from when it asked for one (that reload's own time is in it)
+    return 'page ' + new Date(memStart).toISOString().slice(0, 19) + 'Z' + (askedReload ? ' after asked reload ' + askedReload : '') + ' | mem ' + Math.round((Date.now() - memStart) / 1000) + ' s ' + scene + ': wasm ' + mb(size) + ' top ' + mb(top) + ' high ' + mb(memPeak) +
+      ' used ' + mb(used) + ' high ' + mb(memUsedPeak) + ' canvas ' + (c ? mb(c.width * c.height * 4) : '-') + ph + frameLine() +
+      ' files ' + (self.filesGot || 0) + ' ' + mb(self.bytesGot || 0) + ' beh ' + (m._bloomoo_last_behaviour && m.UTF8ToString ? m.UTF8ToString(m._bloomoo_last_behaviour()).slice(0, 24) : '-') + ' mixed ' + (m._bloomoo_audio_mixed ? m._bloomoo_audio_mixed() : '-') + ' ' + (self.loadingMain || '-') + (navigator.deviceMemory ? ' ram ' + navigator.deviceMemory : '') + (uaToks.length ? ' ua ' + uaToks.join(' ') + (uaVer >= 26 ? ' (os frozen in the ua)' : '') : '');
+  };
+  setInterval(function () {
+    var t = '';
+    try { t = window.memLine(); sessionStorage.setItem('bloomooMem', t); sessionStorage.setItem('bloomooMemAt', String(Date.now())); } catch (e) {}
+    if (params.has('memwatch')) {
+      if (!memEl) {
+        memEl = document.createElement('div');
+        memEl.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:21;background:rgba(0,0,0,.75);color:#7f7;' +
+          'font:11px/1.3 ui-monospace,Menlo,monospace;padding:2px 6px;pointer-events:none';
+        document.documentElement.appendChild(memEl);
+      }
+      memEl.textContent = t;
+    }
+  }, 2000);
+  // ?stackwatch: at each ten script frames deeper, how much further plain js gets. how the first
+  // reading falls tells the real game's bytes a level on this very device
+  if (params.has('stackwatch')) {
+    Module_stackWatch = function (frames, levels, name) {
+      var n = 0;
+      try { (function f() { n++; f(); })(); } catch (x) {}
+      show('stack: ' + frames + ' frames, ' + levels + ' levels, js depth left ' + n + ' ' + name);
+    };
+  }
+})();
+// the games of this build (buildweb.sh fills them in) and the one chosen, ?game=ID or in the
+// engine's launcher.
+// what depends on the choice waits for it here
+var GAMES = @GAMES@;
+var chosenWaiting = [];
+// the game the page itself is reloading into (launcher.js's entry uses it up). a refresh by hand writes none
+var pick = {
+  get: function () { try { return sessionStorage.getItem('bloomooPick') || ''; } catch (e) { return ''; } },
+  set: function (id) { try { if (id) sessionStorage.setItem('bloomooPick', id); else sessionStorage.removeItem('bloomooPick'); } catch (e) {} }
+};
+function whenChosen(f) {
+  if (self.bloomooGame) f(self.bloomooGame);
+  else chosenWaiting.push(f);
+}
+// the game's first request, started by the page beside the wasm (the engine asks for it only once it runs): the
+// application's, its episodes' and the first scene's start files (?scene= or the first episode's STARTWITH: a save
+// that resumes elsewhere starts there as before, its scene comes with the engine's request), each as the engine's
+// boot takes it (formats::expandScene: with what its own cnv, the first of its line, its classes and its sequences
+// name, and what the files those bring name in turn, a table of more than 8 mb left to its own read; rikn's episode
+// names kontrola.cnv as well, a scene's: followed too, 0.34 mb of KONTROLA's start came with every boot), their
+// pixels' copies, less what the entry's scripts only build at run time ("built"). into the page's cache; the engine's request takes them
+// from there, nothing asked twice (web/bundle.js early). the manifest's start packs are said to the loader first:
+// a host without the bundle api has those files in them alone (web/bundle.js packs)
+function earlyStart(g, ixBytes, mfBytes) {
+  try {
+    if (!ixBytes || !mfBytes || !self.BloomooBundle || !BloomooBundle.early) return;
+    var dec = new TextDecoder(), index = {}, rows = {}, starts = [], fileRefs = {}, built = {}, pixels = {};
+    dec.decode(ixBytes).split('\n').forEach(function (l) {
+      var c = l.split('\t');
+      if (c.length >= 3) index[c[0].toLowerCase()] = { s: c[1], n: +c[2] || 0, h: c[3] || '' };
+    });
+    var manifest = dec.decode(mfBytes);
+    if (BloomooBundle.packs) BloomooBundle.packs('data/' + g.dir, manifest);
+    manifest.split('\n').forEach(function (l) {
+      var c = l.split('\t');
+      if (c[0] === 'application' || c[0] === 'episode' || c[0] === 'scene') (rows[c[0]] = rows[c[0]] || []).push(c);
+      else if (c[0] === 'start') starts.push(c[1]);
+      else if (c[0] === 'file') fileRefs[c[1]] = c.slice(2);
+      else if (c[0] === 'built') built[c[1]] = new Set(c.slice(2));
+      else if (c[0] === 'pixels') pixels[c[1]] = c.slice(2);
+    });
+    var want = params.get('scene') || starts[0] || '';
+    var list = [], seen = new Set();
+    function add(f) { if (!seen.has(f)) { seen.add(f); list.push(f); } }
+    function entry(c) {
+      var own = c.slice(2), have = new Set(own), given = own.length, extra = 0, skip = built[c[1]];
+      var cnv = own.filter(function (f) { return /\.cnv$/.test(f); })[0];
+      for (var i = 0; i < own.length; i++) {
+        var f = own[i];
+        if (i < given && f !== cnv && !/\.(class|seq)$/.test(f)) continue;
+        var more = (fileRefs[f] || []).filter(function (x) { return !have.has(x); }), bytes = 0;
+        more.forEach(function (x) { bytes += (index[x.toLowerCase()] || {}).n || 0; });
+        if (extra + bytes > (8 << 20)) continue;
+        extra += bytes;
+        more.forEach(function (x) { have.add(x); own.push(x); });
+      }
+      own.forEach(function (x) { if (!skip || !skip.has(x)) add(x); });
+    }
+    (rows.application || []).forEach(entry);
+    (rows.episode || []).forEach(entry);
+    var sc = (rows.scene || []).filter(function (c) { return c[1].toUpperCase() === want.toUpperCase(); })[0];
+    if (sc) entry(sc);
+    list.slice().forEach(function (f) { (pixels[f] || []).forEach(add); });
+    // what the first picture needs first: the scripts and pictures, the sounds behind them (the scene's music last),
+    // in one request's order
+    var snd = function (f) { return /\.(wav|ogg)$/i.test(f) ? 1 : 0; };
+    list = list.map(function (f, i) { return [f, i]; }).sort(function (a, b) { return snd(a[0]) - snd(b[0]) || a[1] - b[1]; }).map(function (x) { return x[0]; });
+    var files = [];
+    list.forEach(function (f) { var x = index[f.toLowerCase()]; if (x) files.push(x); });
+    if (files.length) BloomooBundle.early({ base: 'data', files: files }, g.id);
+  } catch (e) { console.error('early start', e); }
+}
+function gameChosen(g) {
+  self.bloomooGame = g;
+  // a disc's run (web/disc.js, app_main.cpp webDiscSaves): its saves' store, and nothing of the packed game fetched
+  var disc = Module.discRun && Module.discRun.port === g.id ? Module.discRun : null;
+  if (!disc) { delete Module.discRun; delete Module.saveStore; }
+  // its index and manifest now, beside the wasm: the engine asked for them only once it ran (risp's first picture
+  // waited for the wasm, then the index, then the manifest, one after the other)
+  if (self.BloomooNet && BloomooNet.early && g.dir && !disc) {
+    var ix = BloomooNet.early('data/' + g.dir + '/index.txt'), mf = BloomooNet.early('data/' + g.dir + '/manifest.txt');
+    if (ix && mf) Promise.all([ix, mf]).then(function (r) { earlyStart(g, r[0], r[1]); });
+  }
+  delete Module.heldPick;
+  if (args.indexOf('--game') < 0) args.push('--game', g.id);
+  Module.gameId = g.id;
+  Module.saveDir = disc ? disc.save : g.save;
+  if (disc) Module.saveStore = disc.store;
+  // a disc's own store: in the record the launcher's menus and "save all data" go by (web/tilemenu.js)
+  var own = disc && self.BloomooTileMenu ? BloomooTileMenu.discOfStore(disc.save) : null;
+  if (own && BloomooTileMenu.addDiscStore) BloomooTileMenu.addDiscStore(own.id, own.tag);
+  document.title = g.title;
+  // picked in the launcher, whose picture is up: black until the game's first picture, the text on it at once
+  if (Module.pictureShown && self.loadingScreen) {
+    afterPick = BloomooLoading.create({}, bootText, true);
+    loadingScreen.black(true);
+    afterPick.nudge();
+    setTimeout(function () { if (!Module.realPicture) loadingScreen.hide(); }, 60000);
+  }
+  chosenWaiting.splice(0).forEach(function (f) { f(g); });
+}
+function setEnv() {
+  if (params.has('renderer')) ENV.BLOOMOO_RENDERER = params.get('renderer');
+  if (params.has('perf')) ENV.BLOOMOO_PERF = '1';
+  if (params.has('trace')) ENV.BLOOMOO_TRACE = '1';
+  // the state checks (tests/web/semstate_e2e.js): a line per stepped pass into Module.hashLog, CXRandom's counter fixed
+  if (params.has('tracehash')) ENV.BLOOMOO_TRACEHASH = '1';
+  if (params.has('fixedrandom')) ENV.BLOOMOO_FIXEDRANDOM = '1';
+  // ?hop=-1: script calls nest as they do on the desktop, what the stack costs without the hop
+  if (DEBUG && params.has('hop')) ENV.BLOOMOO_HOP = params.get('hop');
+  if (DEBUG && (params.has('inlinejobs') || params.has('nopool'))) ENV.BLOOMOO_INLINEJOBS = '1';
+}
+var Module = { canvas: document.getElementById('canvas'), arguments: args, wantFullscreen: 0, stackWatch: window.Module_stackWatch, copyUp: DEBUG && params.has('copyup'), noPool: DEBUG && params.has('nopool'),
+  // the wasm and the worker threads' script come through here
+  locateFile: function (path, prefix) { return busted(prefix + path); },
+  // ?perf: frame timing in the console, ?trace: script traces, ?renderer=auto|gpu|software|webgl2|webgl1
+  preRun: [setEnv] };
+if (firstPassStep !== null) Module.passStep = +firstPassStep || 0;
+// the engine's wasm, compiled here so a bad one is tried again in place. a cache (the worker's, the browser's)
+// can hold an empty or cut file, or the old wasm beside a new game.js, from a host rebuilt while this page
+// loaded: every cached copy of the engine's files goes (not the saves, not the game data), the wasm comes once
+// more past every cache, and only when that fails too the page reloads, once a minute at most
+var wasmModules = {};
+Module.instantiateWasm = function (imports, ready) {
+  var name = (self.loadingMain || 'game') + '.wasm';
+  // whole and of the size the build wrote down before it is compiled (a dropped line is tried again
+  // in BloomooNet, it never comes here)
+  var size = self.SIZES && SIZES.main && SIZES.main[name];
+  function compile(url, init) {
+    return BloomooNet.get(url, { known: true, size: size, init: init }).then(function (b) {
+      if (!b) throw new Error(name + ' refused');
+      return WebAssembly.instantiate(b, imports);
+    });
+  }
+  function forget() {
+    if (!self.caches) return Promise.resolve();
+    return caches.keys().then(function (ks) {
+      return Promise.all(ks.map(function (k) {
+        return caches.open(k).then(function (c) {
+          return c.keys().then(function (rs) {
+            return Promise.all(rs.filter(function (r) { return /\/game(-mt)?\.(js|wasm)$/.test(new URL(r.url).pathname); })
+              .map(function (r) { return c.delete(r); }));
+          });
+        });
+      }));
+    }).catch(function () {});
+  }
+  function why(e) { return (e && (e.name + ': ' + e.message)) || String(e); }
+  // a new instance after a game's exit: the module compiled the first time, no second compile (safari has no
+  // cache of its own for it)
+  var known = wasmModules[name];
+  if (known) {
+    WebAssembly.instantiate(known, imports).then(function (instance) { ready(instance, known); }, function (e) {
+      delete wasmModules[name];
+      if (Module.onAbort) Module.onAbort('wasm did not start: ' + why(e));
+    });
+    return {};
+  }
+  var url = busted(name);
+  compile(url).then(function (out) { wasmModules[name] = out.module; ready(out.instance, out.module); }, function (e1) {
+    console.error('wasm', name, why(e1), '- forgetting the cached engine and asking again');
+    forget().then(function () {
+      return compile(url + (url.indexOf('?') < 0 ? '?' : '&') + 'fresh=' + Date.now(), { cache: 'no-store' });
+    }).then(function (out) {
+      try { localStorage.setItem('bloomooReload', new Date().toISOString() + ' none, wasm compiled at the second try: ' + why(e1)); } catch (e) {}
+      wasmModules[name] = out.module;
+      ready(out.instance, out.module);
+    }, function (e2) {
+      var last = 0;
+      try { last = +sessionStorage.getItem('wasmReload') || 0; } catch (e) {}
+      if (Date.now() - last > 60000) {
+        try { sessionStorage.setItem('wasmReload', String(Date.now())); } catch (e) {}
+        return reloadPage('wasm did not compile twice: ' + why(e2));
+      }
+      if (Module.onAbort) Module.onAbort('wasm did not compile: ' + why(e2));
+    });
+  });
+  return {};
+};
+// a reload the game has to survive: a save loaded back, a start that got stuck
+// a reload of the page is the last way out, never the first: what made one is kept for ?memwatch
+function reloadPage(why) {
+  try { localStorage.setItem('bloomooReload', new Date().toISOString() + ' ' + why); } catch (e) {}
+  // and for the next page only: its memory line and bar say the reload was asked for (the memory line's script)
+  try { sessionStorage.setItem('bloomooAsked', new Date().toISOString().slice(0, 19) + 'Z ' + why); } catch (e) {}
+  location.reload();
+}
+// the launcher's settings changed threads: the other build needs a page of its own (the owner's choice, once)
+Module.reloadForSettings = function () { reloadPage('settings: threads changed'); };
+// the game starts over in this page: it ends as if the player left, then the same game is picked again. before:
+// what has to happen between the two (the saves loaded back, written over what the game left on its way out)
+var restartInto = null, beforeRestart = null, restartDisc = null;
+Module.reloadInGame = function (before, why) {
+  if (self.bloomooGame && Module.gameMs) {
+    restartInto = self.bloomooGame.id;
+    restartDisc = Module.discRun || null;
+    beforeRestart = before || null;
+    Module.exitRequest = 1;
+    return;
+  }
+  // no game running to end (a start that got stuck): the page it is
+  if (GAMES.length > 1 && self.bloomooGame) pick.set(self.bloomooGame.id);
+  if (before) before();
+  reloadPage(why || 'restart with no game running');
+};
+// a save state's load (web/saves.js semLoad, the state in Module.semStateIn): the running game ends and starts again
+// from it in this instance (app_main.cpp, as the desktop's restart), not in a new one (statefast 2026-11-17: the new
+// instance was some 170 ms of every load: its wait for the old one's threads, the memory zeroed, the wasm started,
+// the saves pulled from the store and the data mounted again). no game running: as reloadInGame
+Module.loadStateInPlace = function (before, why) {
+  if (self.bloomooGame && Module.gameMs && Module.semStateIn && !before) {
+    Module.stateInPlace = 1;
+    return;
+  }
+  Module.reloadInGame(before, why);
+};
+// the page's half of that restart, between the two games (app_main.cpp runMain): what gameEnded and newInstance do
+// for a new instance that the next game needs, the instance itself kept
+Module.restartInPlace = function () {
+  loadMark('restart in place');
+  // what the game wrote on its way out (its ONDONE) goes to the store as on an exit
+  storeSaves(true);
+  if (Module.keyControls) Module.keyControls(0, 0, '', '');
+  if (Module.joystick) Module.joystick(0);
+  if (Module.touchReset) Module.touchReset();
+  // the sound out: the ended game's voices go, the next game's come
+  if (Module.audioOutClear) Module.audioOutClear();
+  // (stateLoading: the next game's pictures are its own; the canvas keeps the darkened one with its note until the
+  // first of them, as the held copy does over a new instance)
+  // (pictureShown, realPicture: the next game tells its first pictures again, as a new instance's does)
+  ['gameMs', 'semRequest', 'semStateLoaded', 'stepArmed', 'exitRequest', 'stateInPlace', 'stateLoading', 'launcherHover', 'joystickLast',
+    'pictureShown', 'realPicture', 'startHeld'].forEach(function (k) { delete Module[k]; });
+};
+// a save state the page handed over (web/saves.js, Module.semStateIn) that the engine did not load. refused before
+// the start: the game started as it does without one. failed in the start: that game ends and starts again. the
+// save box of the game that comes says why
+Module.semStateRefused = function (text) { self.bloomooStateNote = text; };
+Module.semStateFailed = function (text) {
+  self.bloomooStateNote = text;
+  if (self.bloomooGame) restartInto = self.bloomooGame.id, restartDisc = Module.discRun || null;
+};
+// the engine stopped for good: never a silent black page. out of memory comes here, the heap's maximum reached
+Module.onAbort = function (what) {
+  // a strict stop (platform/strictstop.cpp, enhanced mode off): the game's crash was shown in its own box and the
+  // page goes back to its launcher (gameEnded): no note
+  if (Module.strictStopped) return;
+  var d = helper('engineStopped');
+  d.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100dvh;display:grid;place-items:center;z-index:30;color:#fff;background:#000;font:14px system-ui;text-align:center;padding:16px;box-sizing:border-box';
+  d.textContent = /memory|alloc|oom/i.test(String(what)) ? 'out of memory, reload the page' : 'the game stopped, reload the page: ' + String(what).slice(0, 80);
+};
+// the game's exit, no reload: its objects are gone (runMain's scope, ONDONE and unload with it), the saves
+// go to store, then its whole instance goes with its threads, canvas and sound, and a new one starts with
+// the launcher. a fresh wasm, so nothing of the engine's process wide state carries over. a single game
+// build has no launcher and starts its game again
+var pictureHeld = null;
+// a copy of the game's last picture over the page until the launcher draws, the launcher's first picture and its
+// going are one task. only with a launcher to come: a single game's own black screen stays
+Module.holdPicture = function () {
+  // a single game's own black screen, unless a save state loads: its darkened picture with its note stays up
+  if (GAMES.length < 2 && !Module.stateLoading) return;
+  var from = document.getElementById('canvas2d') || Module.canvas, b = from.getBoundingClientRect();
+  var c = pictureHeld = document.createElement('canvas');
+  c.width = from.width;
+  c.height = from.height;
+  c.style.cssText = 'position:fixed;z-index:4;pointer-events:none;left:' + b.left + 'px;top:' + b.top + 'px;width:' + b.width + 'px;height:' + b.height + 'px';
+  c.getContext('2d').drawImage(from, 0, 0);
+  c.id = 'pictureHeld';
+  document.documentElement.appendChild(c);
+};
+// the launcher's picture as the engine handed it over once (gamepicker.cpp keepLauncherPicture), made a canvas a
+// few rows a task, and its hand. and darkened, as the launcher has it behind its settings (gamepicker.cpp darken)
+var launcherCanvas = null, launcherDark = null, handCanvas = null, launcherHeld = null, heldGl = null;
+// the held launcher's canvas and its presenter (web/present.js, the engine's filters), made once ahead: a gl
+// context and its shaders are not made in the frame that shows it. null where the page draws with no gl.
+// made while a game runs (its first real picture on), not in the launcher's first frames, where the context
+// and the shaders were a frame of 50 ms
+function heldPresenterSoon() {
+  var p = Module.launcherPicture;
+  if (!heldGl && launcherCanvas && p && Module.realPicture && self.bloomooGame) setTimeout(function () { heldPresenter(p.w, p.h); }, 500);
+}
+function heldPresenter(w, h) {
+  if (heldGl || !Module.present || !/webgl/.test(Module.present.kind())) return heldGl;
+  var c = document.createElement('canvas');
+  try {
+    var pr = Module.makePresenter(c, w, h, Module.present.kind());
+    if (pr.kind() !== '2d') heldGl = { canvas: c, present: pr, px: new Uint16Array(w * h) };
+  } catch (e) {}
+  return heldGl;
+}
+Module.launcherPictureCame = function () {
+  var p = Module.launcherPicture, c = document.createElement('canvas'), k = document.createElement('canvas');
+  c.width = k.width = p.w;
+  c.height = k.height = p.h;
+  // in memory, not on the gpu: an exit draws them into the held picture's canvas, which is read back (a gpu canvas
+  // there was a 90 ms read back from the gpu in chrome 157, the launcher's picture 0.4 s late on a 4x slower cpu)
+  var g = c.getContext('2d', { willReadFrequently: true }), img = g.createImageData(p.w, p.h), d = new Uint32Array(img.data.buffer), px = p.px, y = 0;
+  var kg = k.getContext('2d', { willReadFrequently: true }), kimg = kg.createImageData(p.w, p.h), kd = new Uint32Array(kimg.data.buffer);
+  // 565 widened by repeating the top bits, as the page's present does
+  function wide(v) {
+    var r = v >> 11, gr = (v >> 5) & 63, b = v & 31;
+    return 0xff000000 | ((b << 3 | b >> 2) << 16) | ((gr << 2 | gr >> 4) << 8) | (r << 3 | r >> 2);
+  }
+  (function rows() {
+    var t = performance.now();
+    for (; y < p.h && performance.now() - t < 3; y += 40) {
+      for (var i = y * p.w, end = Math.min(p.h, y + 40) * p.w; i < end; i++) {
+        d[i] = wide(px[i]);
+        kd[i] = wide((px[i] >> 1) & 0x7bef);
+      }
+    }
+    if (y < p.h) return setTimeout(rows, 0);
+    g.putImageData(img, 0, 0);
+    kg.putImageData(kimg, 0, 0);
+    // kept for the next visits too, which may start in a game (one entry, of this build)
+    if (!p.kept && self.caches) {
+      var meta = { built: '@BUILT@', w: p.w, h: p.h, arts: p.arts, gear: p.gear, hand: p.hand && { w: p.hand.w, h: p.hand.h, x: p.hand.x, y: p.hand.y, rgba: Array.from(p.hand.rgba) } };
+      var bin = new Blob([px]);
+      caches.open('launcher-picture').then(function (k) {
+        return Promise.all([k.put('meta', new Response(JSON.stringify(meta))), k.put('px', new Response(bin))]);
+      }).catch(function () {});
+    }
+    delete p.px;
+    launcherCanvas = c;
+    launcherDark = k;
+    if (p.hand) {
+      var h = handCanvas = document.createElement('canvas');
+      h.width = p.hand.w;
+      h.height = p.hand.h;
+      h.getContext('2d', { willReadFrequently: true }).putImageData(new ImageData(new Uint8ClampedArray(p.hand.rgba), p.hand.w, p.hand.h), 0, 0);
+    }
+    heldPresenterSoon();
+  })();
+};
+function launcherPictureKept() {
+  if (!self.caches || Module.launcherPicture || GAMES.length < 2) return;
+  caches.open('launcher-picture').then(function (k) {
+    return Promise.all([k.match('meta').then(function (r) { return r && r.json(); }), k.match('px').then(function (r) { return r && r.arrayBuffer(); })]);
+  }).then(function (got) {
+    var m = got[0], px = got[1];
+    if (!m || !px || m.built !== '@BUILT@' || px.byteLength !== m.w * m.h * 2 || Module.launcherPicture) return;
+    if (m.hand) m.hand.rgba = Uint8Array.from(m.hand.rgba);
+    Module.launcherPicture = { px: new Uint16Array(px), w: m.w, h: m.h, arts: m.arts, gear: m.gear, hand: m.hand, kept: true };
+    Module.launcherPictureCame();
+  }).catch(function () {});
+}
+// a game's exit to the launcher: that picture over the page 50 ms after the game's last frame (the
+// game's picture stays up that long on purpose), where the game's was, the hand where the mouse was. it takes taps meanwhile: an art picks its game (the next instance starts it, no launcher), the gear asks for
+// the settings, a move takes the hand along. it goes with the launcher's first picture. 0: not here (no picture yet,
+// a restart into the same game), the game's own picture is held instead
+Module.launcherBack = function () {
+  if (GAMES.length < 2 || restartInto || !launcherCanvas) return 0;
+  var p = Module.launcherPicture, from = Module.canvas, b = from.getBoundingClientRect(), q = Module.picture;
+  var ow = q ? q[4] : from.width, oh = q ? q[5] : from.height, sx = b.width / ow, sy = b.height / oh;
+  // aliasing as settings.cpp reads it (catmull-rom unless chosen: aliasingSet says so, or before that mark any
+  // value but the old default mitchell; an older smooth=1 is bilinear, smooth=0 with smoothSet nearest)
+  var alias = 4;
+  try {
+    var j = JSON.parse(localStorage.getItem('bloomooSettings') || '{}'), a = Math.max(0, Math.min(4, +j.aliasing | 0));
+    if ('aliasingSet' in j) { if (+j.aliasingSet && 'aliasing' in j) alias = a; }
+    else if ('aliasing' in j) { if (a !== 2) alias = a; }
+    else if (+j.smooth) alias = 1;
+    else if (+j.smooth === 0 && +j.smoothSet) alias = 0;
+  } catch (e) {}
+  var box = launcherHeld = document.createElement('div');
+  box.id = 'launcherHeld';
+  box.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;z-index:4;background:#000;touch-action:none;cursor:none';
+  // at the canvas's own pixels, scaled as the engine's present scales, through the same filter (the engine's
+  // presenter, present.js): the launcher's first picture changes none. without gl the browser's smoothing
+  var gl = heldPresenter(p.w, p.h);
+  var c = gl ? gl.canvas : document.createElement('canvas');
+  c.width = Math.round(q ? q[2] : ow);
+  c.height = Math.round(q ? q[3] : oh);
+  c.style.cssText = 'position:absolute;left:' + (b.left + (q ? q[0] : 0) * sx) + 'px;top:' + (b.top + (q ? q[1] : 0) * sy) + 'px;width:' +
+    c.width * sx + 'px;height:' + c.height * sy + 'px';
+  // the hand goes on at the picture's size first, as the engine draws it
+  var g = gl ? null : c.getContext('2d'), whole = document.createElement('canvas');
+  var wg = whole.getContext('2d', { willReadFrequently: !!gl }), drawn = false, dark = false;
+  whole.width = p.w;
+  whole.height = p.h;
+  if (g) g.imageSmoothingEnabled = alias !== 0;
+  if (gl) gl.present.filter(alias);
+  function draw() {
+    drawn = false;
+    wg.drawImage(dark ? launcherDark : launcherCanvas, 0, 0);
+    var m = Module.lastMouse;
+    if (m && handCanvas) wg.drawImage(handCanvas, m[0] + p.hand.x, m[1] + p.hand.y);
+    if (!gl) return g.drawImage(whole, 0, 0, c.width, c.height);
+    // the 800x600 picture back on the game's 565 levels, up as the engine's goes
+    var d = new Uint32Array(wg.getImageData(0, 0, p.w, p.h).data.buffer), px = gl.px;
+    for (var i = 0; i < px.length; i++) {
+      var v = d[i];
+      px[i] = (v & 0xf8) << 8 | (v >> 10 & 0x3f) << 5 | (v >> 19 & 0x1f);
+    }
+    gl.present.upload(px, 0, 0, p.w, p.h);
+    gl.present.draw(0, 0, c.width, c.height, c.width, c.height);
+  }
+  draw();
+  box.appendChild(c);
+  function at(e) {
+    var r = c.getBoundingClientRect();
+    return [Math.floor((e.clientX - r.left) * p.w / r.width), Math.floor((e.clientY - r.top) * p.h / r.height)];
+  }
+  function hit(x, y) {
+    function inside(a) { return x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h; }
+    for (var i = 0; i < p.arts.length; i++) if (inside(p.arts[i])) return p.arts[i].key;
+    return inside(p.gear) ? ' gear' : '';
+  }
+  function moved(xy) {
+    Module.lastMouse = xy;
+    if (!drawn) { drawn = true; requestAnimationFrame(function () { if (launcherHeld === box) draw(); }); }
+  }
+  function choose(what) {
+    // the picture darkened as the launcher's behind its settings, the hand not, drawn as the rest is: a css filter
+    // is a render pass of its own, whose first use in a browser can hold its gpu a sixth of a second under load, and
+    // with it the old engine's gl calls and the frames
+    if (what === ' gear') {
+      Module.heldSettings = 1;
+      box.dataset.settings = 1;
+      dark = true;
+      draw();
+      return;
+    }
+    // as a pick in the launcher: black until the game's first picture, the text on it at once
+    Module.heldPick = what;
+    delete Module.heldSettings;
+    launcherGone();
+    afterPick = BloomooLoading.create({}, bootText, true);
+    loadingScreen.black(false);
+    afterPick.nudge();
+  }
+  // a game's menu, as the launcher has it (gamepicker.cpp): a right click on its art, or a press held there; the
+  // launcher opens it with its first picture, the press picks nothing
+  function menu(key) {
+    Module.heldMenu = key;
+    delete Module.heldSettings;
+    box.dataset.menu = key;
+    dark = true;
+    draw();
+  }
+  var down = '', held = null;
+  box.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    var xy = at(e);
+    moved(xy);
+    down = hit(xy[0], xy[1]);
+    clearTimeout(held);
+    if (e.button === 2) {
+      if (down && down !== ' gear') menu(down);
+      down = '';
+      return;
+    }
+    // GestureClassifier::holdMs then kLongPressMs, as a finger on the launcher
+    if (down && down !== ' gear') held = setTimeout(function () { if (down) { menu(down); down = ''; } }, e.pointerType === 'mouse' ? 500 : 650);
+  });
+  box.addEventListener('pointermove', function (e) {
+    var xy = at(e);
+    moved(xy);
+    if (down && hit(xy[0], xy[1]) !== down) clearTimeout(held);
+  });
+  box.addEventListener('pointerup', function (e) {
+    e.preventDefault();
+    clearTimeout(held);
+    var xy = at(e), h = hit(xy[0], xy[1]);
+    if (h && h === down && !Module.heldMenu) choose(h);
+    down = '';
+  });
+  box.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  // 1, 2, ...: the games in their order, as the launcher's keys
+  box.keys = function (e) {
+    var n = +e.key;
+    if (n >= 1 && n <= p.arts.length && !e.repeat && !Module.heldMenu) { e.preventDefault(); e.stopImmediatePropagation(); choose(p.arts[n - 1].key); }
+  };
+  document.addEventListener('keydown', box.keys, true);
+  // the game's last picture stays 50 ms: the box is there, unseen and taking nothing, then shows
+  var since = performance.now();
+  box.style.visibility = 'hidden';
+  document.documentElement.appendChild(box);
+  Module.launcherBackTimes = { held: since, shown: 0 };
+  setTimeout(function () {
+    if (launcherHeld !== box) return;
+    box.style.visibility = '';
+    Module.launcherBackTimes.shown = performance.now();
+  }, 50);
+  return 1;
+};
+function launcherGone() {
+  if (!launcherHeld) return;
+  document.removeEventListener('keydown', launcherHeld.keys, true);
+  launcherHeld.remove();
+  launcherHeld = null;
+}
+// where a load's (or a restart's) time goes, for the checks that set Module.loadTimes = [] (app_main.cpp loadMark)
+function loadMark(what) { if (Module.loadTimes) Module.loadTimes.push(['page: ' + what, performance.now()]); }
+Module.gameEnded = function () {
+  loadMark('game ended');
+  // how far the old engine wrote into the memory: only that much is zeroed for the next one
+  try { usedTop = Module._bloomoo_heap_top ? Module._bloomoo_heap_top() : 0; } catch (e) { usedTop = 0; }
+  // main is still on the stack here
+  setTimeout(function () {
+    params.delete('game');
+    // a flag with no value stays as it was written (?nosw, not ?nosw=)
+    var rest = params.toString().replace(/=(&|$)/g, '$1');
+    try { history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '')); } catch (e) {}
+    if (Module.keyControls) Module.keyControls(0, 0, '', '');
+    if (Module.joystick) Module.joystick(0);
+    if (Module.touchReset) Module.touchReset();
+    if (beforeRestart) { try { beforeRestart(); } catch (e) { console.error(e); } beforeRestart = null; }
+    loadingScreen.black(!!pictureHeld || !!launcherHeld);
+    storeSaves(true);
+    loadMark('saves pushing');
+    (function wait() {
+      if (Module.savePushing) return setTimeout(wait, 5);
+      // the held launcher picture shows first and takes taps a while: the next instance (which reads a pick made on it
+      // as it starts, and whose launcher takes over from it) not before 50 ms after it showed, the game's last picture
+      // having had its own 50 ms before that (launcherBack)
+      var b = Module.launcherBackTimes;
+      if (launcherHeld && b && (!b.shown || performance.now() < b.shown + 50))
+        return setTimeout(wait, Math.max(1, (b.shown || b.held + 50) + 50 - performance.now()));
+      newInstance();
+    })();
+  }, 0);
+};
+// one memory for the page's whole life: a new instance gets the old one back, zeroed, so no phone is ever
+// asked for two reservations at once. the engine's script asks for it by new WebAssembly.Memory
+var keptMemory = null, usedTop = 0;
+(function keepOneMemory() {
+  var Real = WebAssembly.Memory;
+  WebAssembly.Memory = function (desc) {
+    // only the engine's size: the page's small probes of what the browser can do pass by
+    if (!desc || desc.maximum !== 8192) return new Real(desc);
+    var shared = !!desc.shared;
+    if (keptMemory && keptMemory.shared === shared) return keptMemory.memory;
+    var memory = new Real(desc);
+    keptMemory = { memory: memory, shared: shared };
+    return memory;
+  };
+  WebAssembly.Memory.prototype = Real.prototype;
+})();
+// what the engine's script leaves listening (sdl's quit does not take all of its own away) would keep its
+// whole scope and memory alive: each one it adds is written down to go with it
+var engineListeners = [], engineTimers = [], engineWaits = [], overBuffer = null;
+(function () {
+  // the page's own controls are made on the engine's call (keyControls), they stay when it goes
+  // (the scripts are blob urls, BloomooNet.scriptUrl has which: a stack may leave out what follows the #)
+  function named(st, names) {
+    return names.some(function (n) { var u = BloomooNet.scriptUrl[n]; return st.indexOf(n) >= 0 || (u && st.indexOf(u) >= 0); });
+  }
+  function fromEngine() { var st = new Error().stack || ''; return named(st, ['game.js', 'game-mt.js']) && !named(st, ['joystick.js']); }
+  var add = EventTarget.prototype.addEventListener;
+  EventTarget.prototype.addEventListener = function (type, fn, opts) {
+    if (fromEngine()) engineListeners.push([this, type, fn, opts]);
+    return add.apply(this, arguments);
+  };
+  var every = self.setInterval;
+  self.setInterval = function () {
+    var id = every.apply(self, arguments);
+    if (fromEngine()) engineTimers.push(id);
+    return id;
+  };
+  // and the main thread's mailbox waits on the shared memory for good: a promise the browser keeps, and
+  // with it everything. these are woken at the end, and may not wait again on a memory that is over
+  // ?nowaitasync, a test on a phone: emscripten falls back to its own polling
+  if (DEBUG && params.has('nowaitasync') && self.Atomics) Atomics.waitAsync = undefined;
+  if (self.Atomics && Atomics.waitAsync) {
+    var wait = Atomics.waitAsync;
+    Atomics.waitAsync = function (ta, i) {
+      if (ta.buffer === overBuffer) return { async: true, value: new Promise(function () {}) };
+      engineWaits.push([ta, i]);
+      return wait.apply(Atomics, arguments);
+    };
+  }
+})();
+var engineRequests = [];
+function newInstance() {
+  loadMark('new instance');
+  overBuffer = keptMemory ? keptMemory.memory.buffer : null;
+  // what the old engine still has coming would land in the memory the next one runs in
+  Module.instanceMark = {};
+  engineRequests.splice(0).forEach(function (x) {
+    ['onload', 'onerror', 'onprogress', 'onabort', 'ontimeout', 'onreadystatechange'].forEach(function (k) { x[k] = null; });
+    try { x.abort(); } catch (e) {}
+  });
+  engineListeners.splice(0).forEach(function (l) { try { l[0].removeEventListener(l[1], l[2], l[3]); } catch (e) {} });
+  engineTimers.splice(0).forEach(clearInterval);
+  try { if (self.PThread) PThread.terminateAllThreads(); } catch (e) {}
+  // the main thread's mailbox lets go of the memory, once more into the old instance; only then it is free
+  engineWaits.splice(0).forEach(function (w) { try { Atomics.notify(w[0], w[1]); } catch (e) {} });
+  try { if (self.JSEvents) JSEvents.removeAllEventListeners(); } catch (e) {}
+  ['FS', 'IDBFS', 'ENV', 'PThread', 'JSEvents'].forEach(function (k) { self[k] = undefined; });
+  delete Module.memoryNow;
+  // sdl closed the context it was handed; a new one takes the next tap like the first
+  // one context for the page, the launcher's and every game's: kept (ios allows few, and a new one waits for a tap);
+  // only what the old engine mixed ahead goes
+  if (!audio || audio.state === 'closed') audio = newAudio();
+  Module.SDL3 = { audioContext: audio || undefined };
+  if (Module.audioOutClear) Module.audioOutClear();
+  // the canvas stays, and its gl context with the presenter's programs and texture: one for the page's whole life,
+  // the launcher's and every game's (video.cpp createRenderer hands them on). sdl's quit left it at 0 x 0 under the
+  // launcher's picture held over it; the next instance's window sizes it again
+  ['strictStopped', 'pictureShown', 'realPicture', 'startHeld', 'gameMs', 'gameId', 'saveDir', 'saveSynced', 'savesMounted', 'stateInPlace', 'semRequest', 'semStateLoaded', 'stepArmed', 'exitRequest', 'stateLoading',
+    'savePending', 'savePushing', 'launcherHover', 'joystickLast', 'gameChosen', 'mainScriptUrlOrBlob'].forEach(function (k) { delete Module[k]; });
+  self.bloomooGame = null;
+  self.document.title = '@PAGETITLE@';
+  // picked on the launcher's picture already: the text after a pick
+  afterPick = Module.heldPick ? BloomooLoading.create({}, bootText, true) : null;
+  if (afterPick) afterPick.nudge();
+  args.length = 0;
+  baseArgs.forEach(function (a) { args.push(a); });
+  // a disc's game that starts again: on that disc (the page still has its File), with its store
+  delete Module.discRun;
+  delete Module.saveStore;
+  if (restartInto && restartDisc && restartDisc.port === restartInto) {
+    Module.discRun = restartDisc;
+    var at = args.indexOf('--data');
+    if (at >= 0) args[at + 1] = restartDisc.path; else args.push('--data', restartDisc.path);
+  }
+  restartDisc = null;
+  Module.arguments = args;
+  Module.preRun = [setEnv];
+  whenChosen(loadSaves);
+  var into = restartInto || Module.heldPick;
+  BloomooLauncher.run(GAMES, into ? '?game=' + into : '', Module, gameChosen);
+  restartInto = null;
+  setTimeout(function () {
+    overBuffer = null;
+    loadMark('memory zeroing');
+    if (!keptMemory) return Module.startEngine();
+    // zeroed up to where the old engine's heap ended (above it nothing was written), some 5 ms of it a frame: the
+    // page goes on drawing and taking taps meanwhile (all of it at once held the page a third of a second at a
+    // quarter of the cpu, 8 mb a task still two of those a frame)
+    var mem = new Uint8Array(keptMemory.memory.buffer), end = usedTop > 0 && usedTop <= mem.length ? usedTop : mem.length, at = 0;
+    usedTop = 0;
+    function zero() {
+      var t = performance.now();
+      do {
+        var to = Math.min(end, at + (1 << 20));
+        mem.fill(0, at, to);
+        at = to;
+      } while (at < end && performance.now() - t < 5);
+      if (at < end) return afterPaint(zero);
+      loadMark('memory zeroed');
+      Module.startEngine();
+    }
+    // the threads' memory is shared: a worker of its own zeroes it, off this thread
+    if (keptMemory.shared) {
+      try {
+        var url = URL.createObjectURL(new Blob(['onmessage = function (e) { new Uint8Array(e.data[0]).fill(0, 0, e.data[1]); postMessage(0); };'])), w = new Worker(url);
+        w.onmessage = function () { w.terminate(); URL.revokeObjectURL(url); at = end; zero(); };
+        w.onerror = function () { w.terminate(); URL.revokeObjectURL(url); zero(); };
+        w.postMessage([keptMemory.memory.buffer, end]);
+        return;
+      } catch (e) {}
+    }
+    zero();
+    // the threads' mailbox gets its last wakes into the old instance meanwhile; a single thread engine has none
+  }, keptMemory && keptMemory.shared ? 100 : 0);
+}
+// f after the next frame is drawn, a hidden page's at once (the engine's own: app_main.cpp afterPaint)
+function afterPaint(f) {
+  if (document.hidden) setTimeout(f, 0);
+  else requestAnimationFrame(function () { setTimeout(f, 0); });
+}
+// the engine's first picture on the canvas: the launcher's takes the text away. a game's first
+// frames are black: its text goes with the first with anything on it
+Module.firstPicture = function () {
+  Module.pictureShown = true;
+  if (pictureHeld) { pictureHeld.remove(); pictureHeld = null; }
+  launcherGone();
+  // a game that never gets a lit picture does not stay under its text
+  setTimeout(function () { if (!Module.realPicture) loadingScreen.hide(); }, 60000);
+  if (!self.bloomooGame) loadingOver();
+};
+Module.firstRealPicture = function () {
+  Module.realPicture = true;
+  loadingOver();
+  // a game started straight from the url: the launcher's picture an earlier visit of this build kept, for its exit
+  if (!Module.launcherPicture) setTimeout(launcherPictureKept, 2000);
+  heldPresenterSoon();
+};
+// debug: the engine's stderr lines that look like trouble go on the screen too
+if (DEBUG) Module.printErr = function (t) {
+  if (/abort|exception|failed|cannot|error/i.test(t) && window.debugShow) window.debugShow(t);
+  console.log(t);
+};
+// with ?diag, the debug overlay's page half: what the browser says about the screen (the
+// engine calls Module.showDiag with its overlay's mode when F1 or a three finger tap changes it: 0 off, 1 the
+// outlines alone, 2 its texts too, 3 the hidden graphics too. the panel is text, it shows with 2 and 3. the mode
+// itself is the engine's key of bloomooSettings, overlay)
+var diagTimer = 0;
+// ?diag turns the panel on for this browser (the installed app too), ?diag=0 off again
+try {
+  if (params.has('diag')) localStorage.setItem('diag', params.get('diag') === '0' ? '' : '1');
+} catch (e) {}
+function diagWanted() {
+  try { return !!localStorage.getItem('diag'); } catch (e) { return diagForced || (params.has('diag') && params.get('diag') !== '0'); }
+}
+// the debug overlay's own toggle (the installed ios app keeps its own storage, apart from safari's)
+Module.toggleDiag = function () {
+  var on = !diagWanted();
+  try { localStorage.setItem('diag', on ? '1' : ''); } catch (e) {}
+  diagForced = on;
+  Module.showDiag(on, true);
+};
+var diagForced = false;
+Module.showDiag = function (on, direct) {
+  if (!direct && !diagWanted()) return;
+  if (!direct) on = on > 1;
+  var el = document.getElementById('diag');
+  clearInterval(diagTimer);
+  el.style.display = on ? 'block' : 'none';
+  if (!on) return;
+  function r(a) { return a ? a.map(function (x) { return Math.round(x * 10) / 10; }).join(' ') : '-'; }
+  function refresh() {
+    var vv = window.visualViewport, de = document.documentElement, c = Module.canvas, b = c.getBoundingClientRect();
+    var mode = ['fullscreen', 'standalone', 'minimal-ui', 'browser'].filter(function (m) { return matchMedia('(display-mode: ' + m + ')').matches; })[0];
+    textEl.textContent = [
+      'inner ' + innerWidth + 'x' + innerHeight + '  dpr ' + devicePixelRatio,
+      'visual ' + (vv ? r([vv.width, vv.height]) + ' top ' + r([vv.offsetTop]) : '-'),
+      'screen ' + screen.width + 'x' + screen.height + '  client ' + de.clientWidth + 'x' + de.clientHeight,
+      'view ' + Module.viewW + 'x' + Module.viewH + '  mode ' + mode + (navigator.standalone ? ' (ios)' : ''),
+      'safe l t r b ' + r(Module.safeInsets),
+      'canvas css ' + r([b.left, b.top, b.width, b.height]) + '  px ' + c.width + 'x' + c.height,
+      'picture x y w h ' + r((Module.picture || []).slice(0, 4)) + ' of ' + r((Module.picture || []).slice(4)),
+      'present ' + (Module.present ? Module.present.kind() : '-'),
+      window.memLine ? window.memLine() : '',
+      'audio ' + (self.audio ? audio.state + ' t ' + audio.currentTime.toFixed(2) + (audioAsleep() ? ' asleep' : '') : '-') +
+        '  mixed ' + (Module._bloomoo_audio_mixed ? Module._bloomoo_audio_mixed() : '-') +
+        '  wake ' + (self.lastWake || '-')
+    ].join('\n');
+  }
+  refresh();
+  diagTimer = setInterval(refresh, 500);
+};
+
+// two helpers live on <html>, not <body>: sdl hides everything in the body but the canvas
+function helper(id) {
+  var d = document.createElement('div');
+  d.id = id;
+  document.documentElement.appendChild(d);
+  return d;
+}
+var safeEl = helper('safearea');
+helper('dl');
+var diagEl = helper('diag');
+var textEl = document.createElement('div');
+diagEl.appendChild(textEl);
+// the engine (video.cpp) calls Module.measure every frame: safe area insets and the area the
+// game may cover, in css pixels, from what the page says right now. nothing is kept from
+// earlier frames, ios gives stale sizes for a while after a cold start or a rotation
+function readInsets() {
+  var cs = getComputedStyle(safeEl);
+  Module.safeInsets = [cs.paddingLeft, cs.paddingTop, cs.paddingRight, cs.paddingBottom].map(function (v) { return parseFloat(v) || 0; });
+  var v = viewSize();
+  Module.viewW = v[0];
+  Module.viewH = v[1];
+}
+Module.measure = readInsets;
+// what the page really shows (drawing past its end would cut the picture off), in the page's
+// own orientation: ios can report the screen's orientation wrong in a home screen app, and a
+// stale size is fixed by measuring every frame anyway
+// (one media query list, read live: a new one every frame would parse the query each time)
+var appMode = matchMedia('(display-mode: standalone), (display-mode: fullscreen)');
+function standalone() {
+  return navigator.standalone === true || appMode.matches;
+}
+if (standalone()) document.documentElement.setAttribute('data-app', '');
+// what the trials stored (fill variants, tint, home screen setups) goes
+try { ['fill', 'fill2', 'fill3', 'tint', 'pwa'].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
+// the canvas's style only changes when the place does: an inline style written every frame
+// can send the browser through style and layout again
+function placeCanvas(l, t) {
+  var cs = Module.canvas.style;
+  if (cs.left !== l) cs.left = l;
+  if (cs.top !== t) cs.top = t;
+}
+function viewSize() {
+  var de = document.documentElement, vv = window.visualViewport;
+  // a browser tab: safari's address and tab bars lie over part of the page, so the game takes
+  // the part that is really visible, placed where it starts
+  if (!standalone() && vv && vv.width > 0 && vv.height > 0) {
+    placeCanvas(Math.round(vv.offsetLeft) + 'px', Math.round(vv.offsetTop) + 'px');
+    return [Math.round(vv.width), Math.round(vv.height)];
+  }
+  placeCanvas('0px', '0px');
+  var w = Math.max(innerWidth, de.clientWidth), h = Math.max(innerHeight, de.clientHeight);
+  // a home screen app under a see-through status bar: ios ends the viewport short of the
+  // screen's bottom by the status bar's height (the top safe area); the document reaches down
+  // there. the screen's size caps it only when it fits the page at all (a zoomed or windowed
+  // display reports a screen smaller than the page)
+  var ins = Module.safeInsets || [0, 0, 0, 0];
+  h += Math.min(ins[1], 100);
+  if (ios && screen.width && screen.height) {
+    var sl = Math.max(screen.width, screen.height), ss = Math.min(screen.width, screen.height);
+    var sw = w > h ? sl : ss, sh = w > h ? ss : sl;
+    if (sw >= w - 1 && sh >= Math.max(innerHeight, de.clientHeight) - 1) h = Math.min(h, sh);
+  }
+  return [w, h];
+}
+var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+readInsets();
+window.addEventListener('resize', readInsets);
+// ios settles the viewport late (rotation, launching from the home screen, the toolbar
+// sliding away): tell sdl to measure the canvas again a few times afterwards
+var settleTimers = [];
+function settle() {
+  settleTimers.forEach(clearTimeout);
+  settleTimers = [16, 100, 300, 1000].map(function (ms) {
+    return setTimeout(function () { readInsets(); window.dispatchEvent(new Event('resize')); }, ms);
+  });
+}
+window.addEventListener('orientationchange', settle);
+window.addEventListener('pageshow', settle);
+window.addEventListener('focus', settle);
+document.addEventListener('visibilitychange', settle);
+if (screen.orientation) screen.orientation.addEventListener('change', settle);
+if (window.ResizeObserver) new ResizeObserver(settle).observe(document.documentElement);
+if (window.visualViewport) visualViewport.addEventListener('scroll', settle);
+if (window.visualViewport) visualViewport.addEventListener('resize', function (e) { if (e.isTrusted !== false) settle(); });
+window.addEventListener('load', settle);
+// saves live in indexeddb: ask the browser not to evict them (installed apps usually get it)
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+// two or more fingers belong to the game, not to ios (three fingers would bring up its editing
+// bar and cancel the touches); one finger keeps its click, which wakes the sound. letting more
+// fingers through while the sound sleeps gains nothing: ios never counts a touch of two or more
+// fingers as one that may start sound (seen in the simulator: no user activation on any of its
+// events, cancelled or not, gesturestart and gestureend included)
+document.addEventListener('touchstart', function (e) {
+  // (a pen is no finger: ios marks its touches)
+  if ([].filter.call(e.touches, function (t) { return t.touchType !== 'stylus'; }).length >= 2) e.preventDefault();
+}, { passive: false });
+// asleep: not running, or 'running' with a clock that stands still (ios after an interruption
+// says running and plays nothing until a gesture wakes it)
+var clockAt = 0, clockSeen = 0;
+function audioAsleep() {
+  if (audio.state !== 'running') return true;
+  var now = performance.now(), t = audio.currentTime;
+  var stalled = t === clockAt && now - clockSeen > 250;
+  if (t !== clockAt) { clockAt = t; clockSeen = now; }
+  return stalled;
+}
+// the game fills the page: sdl sizes the canvas backing store to css size x devicePixelRatio
+// and letterboxes the 800x600 picture in physical pixels. a dpr change without a resize
+// (another monitor) is turned into one so the backing store follows
+(function watchDpr() {
+  var mq = matchMedia('(resolution: ' + devicePixelRatio + 'dppx)');
+  mq.addEventListener('change', function () { window.dispatchEvent(new Event('resize')); watchDpr(); }, { once: true });
+})();
+// leaving or hiding the page pushes the saves to indexeddb once more, at once (web/savequeue.js:
+// one push at a time, shared with the engine's own pushes, vfs.cpp flush; a failed one is tried
+// again). now: do not wait out a retry's delay
+function storeSaves(now) {
+  if (Module.storeSaves) Module.storeSaves(!!now);
+}
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') storeSaves(true); });
+window.addEventListener('pagehide', function () { storeSaves(true); });
+// the time played into the settings (playtime.cpp bloomoo_play_flush) whenever the page may go without a word: a
+// closed tab, an ios app killed in the background. between these it is written every 10 s of play anyway
+function flushPlay() {
+  try { if (Module._bloomoo_play_flush) Module._bloomoo_play_flush(); } catch (e) {}
+}
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushPlay(); });
+window.addEventListener('pagehide', flushPlay);
+window.addEventListener('blur', flushPlay);
+document.addEventListener('fullscreenchange', function () {
+  window.dispatchEvent(new Event('resize'));
+  // kept for the next visit, the page's own key of the settings (settings.cpp leaves it to the page)
+  try {
+    var j = JSON.parse(localStorage.getItem('bloomooSettings') || '{}');
+    j.fullscreen = document.fullscreenElement ? 1 : 0;
+    localStorage.setItem('bloomooSettings', JSON.stringify(j));
+  } catch (e) {}
+});
+// a visit after one that ended fullscreen: a browser only allows it from inside an input handler, so it comes
+// back with the first tap, click or key (the handlers below)
+try { if (JSON.parse(localStorage.getItem('bloomooSettings') || '{}').fullscreen) Module.wantFullscreen = 1; } catch (e) {}
+function goFullscreen() {
+  var el = document.documentElement;
+  var req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (req && !document.fullscreenElement && !document.webkitFullscreenElement) req.call(el);
+}
+function fullscreenSwitch() {
+  var d = document;
+  if (d.fullscreenElement || d.webkitFullscreenElement) {
+    try { (d.exitFullscreen || d.webkitExitFullscreen).call(d); } catch (e) {}
+    return;
+  }
+  var el = d.documentElement, req = el.requestFullscreen || el.webkitRequestFullscreen;
+  // refused (no activation, a browser that says no): it stays off, and so does the launcher's row
+  try { var p = req && req.call(el); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+}
+// the launcher's fullscreen row (gamepicker.cpp): switched here, inside the click, where every browser allows
+// it. the engine sees the same click a frame later and leaves it (launcherFullscreenFlip); a click the page
+// did not place on the row (an edge pixel) the engine switches itself, within the click's activation
+Module.launcherFullscreenAt = -1e9;
+// the row of a launcher pane (gamepicker.cpp tellPane: the rects after the first skip, then the close button)
+// named so, under a point of the page; false when the pane is not up or the point is elsewhere
+function launcherPaneRow(s, skip, name, x, y) {
+  var q = Module.picture, c = Module.canvas;
+  // a long press showed the row's tip: its lift presses nothing (gamepicker.cpp Modal::tick)
+  if (!s || !s.open || s.longPress || !q || !c) return false;
+  var i = s.names.indexOf(name);
+  if (i < 0) return false;
+  var b = c.getBoundingClientRect();
+  if (!b.width || !b.height || !q[2] || !q[3]) return false;
+  var gx = Math.floor(((x - b.left) * q[4] / b.width - q[0]) * 800 / q[2]);
+  var gy = Math.floor(((y - b.top) * q[5] / b.height - q[1]) * 600 / q[3]);
+  var r = s.rects.slice(skip + 4 + i * 4, skip + 8 + i * 4);
+  return gx >= r[0] && gy >= r[1] && gx < r[0] + r[2] && gy < r[1] + r[3];
+}
+function launcherFullscreenRow(e) {
+  if (e.button || !launcherPaneRow(Module.launcherSettings, 4, 'fullscreen', e.clientX, e.clientY)) return;
+  Module.wantFullscreen = 0;
+  Module.launcherFullscreenAt = performance.now();
+  fullscreenSwitch();
+}
+document.addEventListener('mouseup', launcherFullscreenRow, true);
+// a game's menu in the launcher (web/tilemenu.js): its download and its load of the saves start here, inside the
+// press, where a download, the share sheet and a file picker are allowed; the engine's own press of the row comes
+// a frame later and is passed over. only a press that began on the row with the menu up: the lift of the long
+// press that opened it is no press of a row under it
+var launcherMenuDown = '';
+function launcherMenuOp(x, y) {
+  var m = Module.launcherMenu;
+  if (launcherPaneRow(m, 0, 'download save', x, y)) return 'export';
+  if (launcherPaneRow(m, 0, 'load save', x, y)) return 'import';
+  // the tas tools' movie to play: the page's file picker
+  if (launcherPaneRow(m, 0, 'play tas recording...', x, y)) return 'tasPlay';
+  return '';
+}
+function launcherMenuPress(e) {
+  var t = e.changedTouches ? e.changedTouches[0] : e;
+  if (!t || (!e.changedTouches && e.button)) return;
+  if (e.type === 'mousedown' || e.type === 'touchstart') { launcherMenuDown = launcherMenuOp(t.clientX, t.clientY); return; }
+  var op = launcherMenuOp(t.clientX, t.clientY), was = launcherMenuDown;
+  launcherMenuDown = '';
+  // (shift held on the press: the movie of "play tas recording..." plays in enhanced mode)
+  if (op && op === was && Module.tileMenu) Module.tileMenu.gesture(op, !!e.shiftKey);
+}
+// the settings' save all data and load all data (web/tilemenu.js Module.dataMenu) the same way
+var launcherDataDown = '';
+function launcherDataOp(x, y) {
+  var s = Module.launcherSettings;
+  if (launcherPaneRow(s, 4, 'save all data', x, y)) return 'saveAll';
+  if (launcherPaneRow(s, 4, 'load all data', x, y)) return 'loadAll';
+  // the tas tools' movie of any game (gamepicker.cpp): the picker inside the press, its id "tas-any"
+  if (launcherPaneRow(s, 4, 'play tas recording...', x, y)) return 'tasAny';
+  return '';
+}
+function launcherDataPress(e) {
+  var t = e.changedTouches ? e.changedTouches[0] : e;
+  if (!t || (!e.changedTouches && e.button)) return;
+  if (e.type === 'mousedown' || e.type === 'touchstart') { launcherDataDown = launcherDataOp(t.clientX, t.clientY); return; }
+  var op = launcherDataOp(t.clientX, t.clientY), was = launcherDataDown;
+  launcherDataDown = '';
+  if (op === 'tasAny' && was === op) { Module.tasAnyAt = performance.now(); if (Module.tasPick) Module.tasPick(null, 'any', !!e.shiftKey); return; }
+  if (op && op === was && Module.dataMenu) Module.dataMenu.gesture(op);
+}
+['mousedown', 'touchstart', 'mouseup', 'touchend'].forEach(function (t) { document.addEventListener(t, launcherDataPress, { capture: true, passive: true }); });
+// the settings' "load custom iso" the same way: the file picker opens inside the press (web/disc.js)
+var launcherDiscDown = false;
+function launcherDiscPress(e) {
+  var t = e.changedTouches ? e.changedTouches[0] : e;
+  if (!t || (!e.changedTouches && e.button)) return;
+  var on = launcherPaneRow(Module.launcherSettings, 4, 'load custom iso', t.clientX, t.clientY);
+  if (e.type === 'mousedown' || e.type === 'touchstart') { launcherDiscDown = on; return; }
+  var was = launcherDiscDown;
+  launcherDiscDown = false;
+  if (on && was && Module.disc) Module.disc.pick();
+}
+['mousedown', 'touchstart', 'mouseup', 'touchend'].forEach(function (t) { document.addEventListener(t, launcherDiscPress, { capture: true, passive: true }); });
+['mousedown', 'touchstart', 'mouseup', 'touchend'].forEach(function (t) { document.addEventListener(t, launcherMenuPress, { capture: true, passive: true }); });
+Module.launcherFullscreenFlip = function () {
+  if (performance.now() - Module.launcherFullscreenAt < 1000) return;
+  Module.wantFullscreen = 0;
+  fullscreenSwitch();
+};
+// a pinch out inside the game asks for fullscreen; grant it from the next user gesture
+['touchend', 'mouseup', 'keyup'].forEach(function (t) {
+  document.addEventListener(t, function () {
+    if (Module.wantFullscreen) { Module.wantFullscreen = 0; goFullscreen(); }
+  }, true);
+});
+// the tas tools: a .tas dropped or picked is written into the engine's file system and played as on the
+// desktop (app_main.cpp bloomoo_tas_drop: the launcher's drop, or a running game starting again into it); a movie the
+// engine wrote (a recording's end, a fork, "save tas") is handed over as a download
+// enhanced: shift was held on the click or the drop that gave it, the movie then plays in enhanced mode (this run only)
+Module.tasOpen = function (f, enhanced) {
+  return f.text().then(function (t) {
+    if (typeof FS === 'undefined' || !Module.ccall) throw new Error('the engine is not running yet');
+    try { FS.mkdir('/tasdrop'); } catch (e) {}
+    var path = '/tasdrop/' + String(f.name || 'movie.tas').replace(/[\/\\]/g, '_');
+    FS.writeFile(path, t);
+    Module.ccall('bloomoo_tas_enhanced', null, ['number'], [enhanced ? 1 : 0]);
+    Module.ccall('bloomoo_tas_drop', null, ['string'], [path]);
+  }).catch(function (e) { console.warn('tas: ' + (e && e.message)); });
+};
+// "play tas": the browser's own open picker where it has one (chromium: showOpenFilePicker), its id the game's, so it
+// opens again in the folder a movie of that game was last picked from (a page cannot name a folder of the disk);
+// else (safari, firefox) a file input, which opens where the browser likes
+Module.tasPick = function (picked, game, enhanced) {
+  if (window.showOpenFilePicker) {
+    var id = 'tas-' + String(game || Module.gameId || 'game').replace(/[^A-Za-z0-9_-]/g, '');
+    window.showOpenFilePicker({ id: id, multiple: false, excludeAcceptAllOption: false,
+      types: [{ description: 'tas movie', accept: { 'text/plain': ['.tas'] } }] })
+      .then(function (hs) { return hs[0].getFile(); })
+      .then(function (f) { if (picked) picked(); Module.tasOpen(f, enhanced); })
+      .catch(function (e) { if (!e || e.name !== 'AbortError') console.warn('tas: ' + (e && e.message)); });
+    return;
+  }
+  var input = document.getElementById('tasInput');
+  if (!input) {
+    input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.tas';
+    input.id = 'tasInput';
+    input.style.display = 'none';
+    document.documentElement.appendChild(input);
+  }
+  input.value = '';
+  input.onchange = function () {
+    var f = input.files && input.files[0];
+    if (f) { if (picked) picked(); Module.tasOpen(f, enhanced); }
+  };
+  input.click();
+};
+Module.tasAsk = function (what) { if (Module.ccall) Module.ccall('bloomoo_tas_ask', null, ['string'], [what]); };
+Module.tasSaved = function (name, text) {
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = String(name).replace(/^.*[\/\\]/, '');
+  document.documentElement.appendChild(a);
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+// F11 toggles here, inside the handler, where the browser allows it
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'F7') e.preventDefault();  // chrome's caret browsing prompt; the game still gets it
+  // a tas run (Module.tasRunning): its keys are the engine's, not the browser's (F5 reload, F3 find,
+  // F6 the address bar, F10 the menu, F12 the tools where the browser lets go of it)
+  if (Module.tasRunning && /^F([2-9]|10|12)$/.test(e.key)) e.preventDefault();
+  // and its ctrl keys (app_main.cpp, tas.h ctrlKeys): ctrl+1..0, ctrl+- / ctrl+= (the page's zoom), ctrl+s (save page),
+  // ctrl+e, ctrl+k. what the browser keeps for itself (a tab switch by ctrl+digit in some) it does all the same
+  if (Module.tasRunning && e.ctrlKey && /^(Digit[0-9]|Minus|Equal|KeyS|KeyE|KeyK)$/.test(e.code)) e.preventDefault();
+  // the arrows and space (a playback's seek and pause, the game's keys recording): never the page's scroll
+  if (Module.tasRunning && /^(ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Space)$/.test(e.code)) e.preventDefault();
+  // and tab (the race): never the page's focus moving off the game
+  if (Module.tasRunning && e.code === 'Tab') e.preventDefault();
+  if (e.key === 'F11' || (e.key === 'Enter' && (e.altKey || e.metaKey))) {
+    e.preventDefault();
+    if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else goFullscreen();
+  }
+}, true);
+</script>
+<!-- the text before the first picture -->
+<script type="text/x-after">
+// after a pick a new count (afterPick): only what the game's first picture needs, shown from the pick on (the
+// black until something really downloaded was too long, a second on a phone; a warm start has it too, until its picture)
+var bootList = '';
+function bootText(t) { loadingScreen.say(t); }
+Module.bootPlan = function (list) {
+  bootList = list;
+  (afterPick || loading).boot(list);
+};
+// a file of a bundle on its way: its bytes so far
+// one nobody listed counts too, from its first byte (a scene's later files, a board fetched ahead: riwc's text stood
+// at 78.8% for 0.85 s of them, the picture behind them)
+self.bloomooFilePart = function (name, bytes, size) {
+  if (Module.realPicture) return;
+  var to = afterPick || loading;
+  to.need(name, size);
+  to.got(name, bytes);
+};
+self.bloomooFileCame = function (name, bytes) {
+  (afterPick || loading).got(name, bytes);
+  if (self.bloomooDlFile) bloomooDlFile(name);
+};
+self.bloomooFilesAsked = function (files) {
+  if (Module.realPicture) return;
+  var more = '';
+  files.forEach(function (f) { if (f.n) more += f.s + '\t' + (f.n || 0) + '\n'; });
+  if (more) (afterPick || loading).boot(more);
+};
+</script>
+<!-- which game: the url's or the only one, else the engine's launcher asks -->
+<script>BloomooNet.order('launcher.js', busted('launcher.js'));</script>
+<!-- rikn's saves from the store of before save-<id> -->
+<script>BloomooNet.order('savemigrate.js', busted('savemigrate.js'));</script>
+<!-- the saves' pushes to indexeddb, the page's and the engine's: one queue, tried again on a failure -->
+<script>BloomooNet.order('savequeue.js', busted('savequeue.js'));</script>
+<!-- the scene bundles: one request for the files a scene needs (vfs.cpp hands it the list) -->
+<script>BloomooNet.order('inflate.js', busted('inflate.js'));</script>
+<!-- the data cache's size, kept as the bundles' files go in -->
+<script>BloomooNet.order('cachesize.js', busted('cachesize.js'));</script>
+<script>BloomooNet.order('bundle.js', busted('bundle.js'));</script>
+<script type="text/x-after">
+// sound: browsers (ios above all) keep an audio context quiet until a tap. the game starts at
+// once anyway; the engine keeps mixing on the game's clock while the context is held (and
+// drops it), so the first tap brings the music in where it already is. the context is made
+// here and handed to sdl (Module.SDL3) so the page can wake it inside any gesture, again after
+// an ios interruption (a call, the home screen)
+var AC = self.AudioContext || self.webkitAudioContext;
+// the engine mixes at 44.1 khz (web/audioout.js plays it): the context at that rate takes it as it is
+function newAudio() {
+  if (!AC) return null;
+  var c;
+  try { c = new AC({ sampleRate: 44100 }); } catch (e) { c = new AC(); }
+  c.addEventListener('statechange', audioStateChanged);
+  return c;
+}
+var audio = newAudio();
+Module.SDL3 = { audioContext: audio || undefined };
+// sdl's sound comes from the main thread. with that thread stuck, safari goes on repeating the last
+// buffer, 0.1 s over and over. a gate on the audio thread between sdl's node and the speakers lets it
+// through while the node's handler runs, and goes quiet after 0.3 s without one. nothing of the
+// game's mixing changes, and without worklets sdl's node stays connected straight
+if (audio && audio.audioWorklet && self.AudioWorkletNode && audio.createScriptProcessor && !(DEBUG && params.has('nogate'))) (function () {
+  var gate = null, nodes = [];
+  var dest = audio.destination;
+  function through(node) {
+    try { node.disconnect(); node.connect(gate); } catch (e) {}
+    node.addEventListener('audioprocess', function () { gate.port.postMessage(0); });
+  }
+  var make = audio.createScriptProcessor;
+  audio.createScriptProcessor = function () {
+    var node = make.apply(audio, arguments), connect = node.connect;
+    node.connect = function (to) {
+      var r = connect.apply(node, arguments);
+      if (to === dest && !node.gated) {
+        node.gated = true;
+        if (gate) through(node); else nodes.push(node);
+      }
+      return r;
+    };
+    return node;
+  };
+  var code = 'registerProcessor("bloomoo-gate",class extends AudioWorkletProcessor{' +
+    'constructor(){super();this.t=currentTime;this.g=1;this.q=0;this.port.onmessage=e=>{if(e.data==="ask")this.port.postMessage(this.q);else this.t=currentTime}}' +
+    'process(i,o){var a=i[0],b=o[0],w=currentTime-this.t<0.3?1:0;if(!w&&this.g)this.q++;' +
+    'for(var c=0;c<b.length;c++)for(var k=0,g=this.g;k<b[c].length;k++){g+=(w-g)*0.01;if(g<0.001&&!w)g=0;b[c][k]=(a[c]?a[c][k]:0)*g;if(c==b.length-1&&k==b[c].length-1)this.g=g}' +
+    'return true}})';
+  audio.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))).then(function () {
+    gate = new AudioWorkletNode(audio, 'bloomoo-gate', { outputChannelCount: [2] });
+    gate.connect(dest);
+    Module.audioGate = gate;
+    nodes.forEach(through);
+    nodes = [];
+  }).catch(function () {});
+})();
+// no audio session type and no media session: 'playback' plays through the silent switch but makes ios show the
+// game in the dynamic island and as now playing. instead a short silent mp3, played once in a tap (and again after
+// the page comes back) through a media element, opens the session so web audio plays through the silent switch,
+// and being short and not looping it shows nothing
+// ?unmute= picks how, to be tried on a phone (only it can tell): clip (that silent mp3 once), loop (it looping beside
+// the sound, the old way known to open the speaker too), session (navigator.audioSession 'playback', no element),
+// loop+session, loopclear (looping, the media session cleared: no title, no buttons)
+// ambient and transient: the session type only, no element, to hear whether other apps' music goes on (ambient
+// mixes and keeps quiet on silent; transient may lower the others)
+// on top of loopclear, to hear what other apps' music does: loopambient (the session made 'ambient' once the loop and
+// the context run), loopmute (the loop element muted), loopsound (the loop only while the game sounds, stopped after
+// a few seconds of none), playrecord and auto (that session type alone, no element)
+// without ?unmute the launcher's settings choose: loopclear, or mixed with other apps' music (ambient, silent with
+// the ringer off), switched at once
+var UNMUTE, UNMUTE_LOOP, UNMUTE_SESSION, UNMUTE_NOELEMENT, UNMUTE_TYPE;
+function unmuteMode(m) {
+  UNMUTE = Module.unmuteMode = m;
+  UNMUTE_LOOP = /loop/.test(UNMUTE);
+  UNMUTE_SESSION = /session|ambient|transient|playrecord|auto/.test(UNMUTE);
+  UNMUTE_NOELEMENT = /^(session|ambient|transient|playrecord|auto)$/.test(UNMUTE);
+  UNMUTE_TYPE = { ambient: 'ambient', transient: 'transient', playrecord: 'play-and-record', auto: 'auto' }[UNMUTE] || 'playback';
+}
+unmuteMode(/^(clip|loop|session|loop\+session|loopclear|ambient|transient|loopambient|loopmute|loopsound|playrecord|auto)$/.test(params.get('unmute') || '') ?
+  params.get('unmute') : SETTINGS.mix ? 'ambient' : 'loopclear');
+// every mode says its type, before the first sound too: webkit keeps the last one a page of the tab set (a try of
+// ?unmute=ambient left the default without its ringer off sound), and loopclear's is 'auto', as when it was found
+function setSession(t) {
+  if (!navigator.audioSession) return;
+  if (UNMUTE === 'loopambient' && t === 'playback') t = 'auto';
+  else if (!UNMUTE_SESSION) t = 'auto';
+  else if (t === 'playback') t = UNMUTE_TYPE;
+  try { navigator.audioSession.type = t; } catch (e) {}
+}
+setSession('playback');
+if (!params.has('unmute')) window.addEventListener('bloomoo-settings', function (e) {
+  var m = e.detail.mix ? 'ambient' : 'loopclear';
+  if (m === UNMUTE) return;
+  unmuteMode(m);
+  // mixed: the loop goes, the session mixes from now; back: the loop comes again with the next tap
+  if (m === 'ambient' && self.silentEl) try { silentEl.pause(); } catch (err) {}
+  silentWanted = m !== 'ambient';
+  setSession('playback');
+});
+if (/^loop(clear|ambient|mute|sound)$/.test(UNMUTE) && navigator.mediaSession) try {
+  navigator.mediaSession.metadata = null;
+  ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'seekto', 'previoustrack', 'nexttrack'].forEach(function (a) {
+    try { navigator.mediaSession.setActionHandler(a, null); } catch (e) {}
+  });
+} catch (e) {}
+var SILENT_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAIlRTU0UAAAAOAAADTGF2ZjYxLjcuMTAwAAAAAAAAAAAAAAD/83DAAAAAAAAAAAAASW5mbwAAAA8AAAAEAAABHwC5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubnR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR6Ojo6Ojo6Ojo6Ojo6Ojo6Ojo6Ojo6Ojo6P////////////////////////////////8AAAAATGF2YzYxLjE5AAAAAAAAAAAAAAAAJAJxAAAAAAAAAR85QKQ6AAAAAAAAAAAAAAAAAP/zEMQAAAADSAAAAABMQU1FMy4xMDBVVVVV//MSxA0AAANIAAAAAFVVVVVVVVVVVVVVVVVV//MQxBsAAANIAAAAAFVVVVVVVVVVVVVVVVX/8xDEKAAAA0gAAAAAVVVVVVVVVVVVVVVVVQ==';
+var silentWanted = true;
+function playSilent() {
+  setSession('playback');
+  if (UNMUTE_NOELEMENT || !silentWanted) return;
+  // loopsound: not before the game makes a sound (its watch below starts it)
+  if (UNMUTE === 'loopsound' && !gameSounding) return;
+  try {
+    if (!self.silentEl) {
+      silentEl = new Audio();
+      silentEl.controls = false;
+      silentEl.loop = UNMUTE_LOOP;
+      silentEl.preload = 'auto';
+      silentEl.setAttribute('playsinline', '');
+      silentEl.src = SILENT_MP3;
+      if (UNMUTE === 'loopmute') silentEl.muted = true;
+    }
+    silentEl.currentTime = 0;
+    var q = silentEl.play();
+    if (q && q.then) q.then(function () {
+      silentWanted = false;
+      // loopambient: the loop and the context running, the session then made one that mixes with others
+      if (UNMUTE === 'loopambient' && navigator.audioSession) setTimeout(function () {
+        try { navigator.audioSession.type = 'ambient'; } catch (e) {}
+      }, 300);
+    }, function () {});
+  } catch (e) {}
+}
+// loopsound: the loop while the game sounds (the worklet's voices), stopped after 3 s of none
+var gameSounding = false, quietSince = 0;
+if (UNMUTE === 'loopsound') setInterval(function () {
+  var st = Module.audioOutStat, now = performance.now();
+  var on = !!(st && st.voices > 0 && now - (Module.audioOutStatAt || 0) < 1500);
+  if (on) quietSince = now;
+  if (on && !gameSounding) { gameSounding = true; silentWanted = true; playSilent(); }
+  else if (!on && gameSounding && now - quietSince > 3000) {
+    gameSounding = false;
+    if (self.silentEl) try { silentEl.pause(); } catch (e) {}
+    silentWanted = true;
+  }
+}, 500);
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'visible') { silentWanted = true; playSilent(); }
+});
+// every gesture tries again until the context really runs (resume() can come too early, after
+// an interruption, and fail without a word). on the window in the capture phase, so it runs
+// before the game's own handlers and whatever they cancel
+// every finger that lands counts, the second to fifth of a gesture and the ones of a running
+// joystick included, and so does every lift: a context ios says is 'running' can still be
+// silent after an interruption (a call, another app's sound), and only a gesture wakes it.
+// webkit on ios only lets the sound start in a touch that is still a "potential tap" when it
+// ends (WKTouchEventsGestureRecognizer: one finger, up within 0.75 s, moved no more than 45
+// points; the touchend and the click after it), or in the click its long press recognizer may
+// send for a finger held still about a second. a longer press, one that drifts, or two fingers
+// never wake it, whichever of these events they bring (seen in the simulator, ios 17.5). the
+// rest are tried anyway, they cost nothing
+var unlockEvents = ['touchstart', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel',
+  'mousedown', 'click', 'contextmenu', 'keydown', 'gesturestart', 'gestureend'];
+function unlockAudio(e) {
+  if (!audio || document.visibilityState !== 'visible') return;
+  // a context the system closed comes back new; the sound out (audioout.js) follows it
+  if (audio.state === 'closed') {
+    audio = newAudio();
+    Module.SDL3 = { audioContext: audio || undefined };
+    if (!audio) return;
+  }
+  // for the diagnostics panel: what last tried to wake the sound, ! when the browser counted
+  // it as a user activation
+  // running already: nothing to wake, and a key held or spammed comes here every time
+  if (audio.state === 'running') return;
+  var ua = navigator.userActivation;
+  self.lastWake = e && e.type + (e.touches ? ':' + e.touches.length : '') + (ua && ua.isActive ? '!' : '');
+  try {
+    var p = audio.resume();
+    if (p && p.then) p.then(function () {
+      self.lastResume = 'ok';
+    }, function (err) {
+      self.lastResume = 'err ' + (err && (err.name + ' ' + err.message) || err);
+    });
+  } catch (err) { self.lastResume = 'threw ' + err; }
+  // ios's older trick for a context that will not start: a silent <audio> played inside the
+  // same gesture opens the audio session for the page, web audio then runs
+  // the silent mp3 first, inside the gesture, then the context
+  playSilent();
+  // the ios unlock: a one sample buffer started inside the gesture
+  try {
+    var src = audio.createBufferSource();
+    src.buffer = audio.createBuffer(1, 1, audio.sampleRate || 44100);
+    src.connect(audio.destination);
+    src.start(0);
+  } catch (e) {}
+}
+if (audio) unlockEvents.forEach(function (t) { window.addEventListener(t, unlockAudio, { capture: true, passive: true }); });
+// a hidden page holds the game (the engine stops its passes) and its sound where they are.
+// three locks, because each alone leaks on some phone: the mixer hands out silence and keeps
+// its voices where they are, the audio context is suspended, and ios's audio session is
+// 'ambient' (a 'playback' one may play on in the background)
+// with background pause off (the launcher's settings, pauseUnfocused 0) none of the three: the game goes on in
+// the background as the original's does behind another window, a pass every 100 ms with its sound quiet (the
+// engine's mute, app_main.cpp), and its voices move on with the audio context's clock
+// what a phone lets go on (seen in the ios 18.3 simulator through its web inspector, and webkit's source): safari
+// interrupts the web audio of an app in the background at once (the context 'interrupted', given back on return),
+// and suspends the page's process soon after unless one of its media elements plays: loopclear's silent loop does,
+// it is left playing, and webkit holds its "WebKit Media Playback" assertion, so the game goes on behind the home
+// screen too, with no now playing entry (mediaremoted logs none; the 'playback' session would make one, and the
+// island). mixed with other apps' music (ambient, no element) nothing keeps it, and ios stops the page until it
+// is shown. android chrome runs a hidden tab on the worker's clock until it freezes it (five minutes on)
+function backgroundPause() {
+  try {
+    var j = JSON.parse(localStorage.getItem('bloomooSettings') || '{}');
+    return !('pauseUnfocused' in j) || !!+j.pauseUnfocused;
+  } catch (e) { return true; }
+}
+function holdAudio(on) {
+  Module.audioHeld = on;
+  if (Module._bloomoo_audio_hold) Module._bloomoo_audio_hold(on ? 1 : 0);
+}
+Module.syncAudioHold = function () { holdAudio(document.visibilityState === 'hidden' && backgroundPause()); };
+// the hidden page's clock for the engine's frames with background pause off (app_main.cpp
+// waitForBrowserFrame): a hidden page has no animation frames, and its own timers wait a second or more
+// (chrome's intensive throttling: a minute); a worker's timers are not held back, and its message is taken at once
+var tickWorker = null, tickWaiting = [];
+Module.hiddenTick = function (ms, f) {
+  if (!tickWorker) try {
+    tickWorker = new Worker(URL.createObjectURL(new Blob(['onmessage=function(e){setTimeout(function(){postMessage(0)},e.data)}'], { type: 'text/javascript' })));
+    tickWorker.onmessage = function () { var w = tickWaiting.shift(); if (w) w(); };
+  } catch (e) { tickWorker = null; }
+  if (!tickWorker) { setTimeout(f, ms); return; }
+  tickWaiting.push(f);
+  tickWorker.postMessage(ms);
+};
+// a pause since the last resume: only then does a resume clear the worklet. ios sends focus and pageshow round
+// taps (the one that wakes the sound too) with nothing paused; a clear then cut the playing sounds, and the
+// engine's next state started them again from its own place, behind what was heard
+var audioPaused = false;
+function resumeAudio() {
+  if (document.visibilityState !== 'visible') return;
+  holdAudio(false);
+  if (audioPaused) {
+    audioPaused = false;
+    // what was mixed ahead before is gone, the engine mixes anew from where the voices stopped; up from silence
+    if (Module.audioOutClear) Module.audioOutClear();
+    if (Module.audioOutFade) Module.audioOutFade(true, 20);
+  }
+  if (audio && audio.state !== 'running') audio.resume().catch(function () {});
+}
+var suspendTimer = null;
+function pauseAudio() {
+  if (!backgroundPause()) return;
+  holdAudio(true);
+  audioPaused = true;
+  if (!audio || audio.state !== 'running') return;
+  // down to silence first, then the context stops: ios gets its audio session back for other apps
+  if (Module.audioOutFade) Module.audioOutFade(false, 15);
+  clearTimeout(suspendTimer);
+  setSession('auto');
+  if (UNMUTE_LOOP && self.silentEl) try { silentEl.pause(); silentWanted = true; } catch (e) {}
+  suspendTimer = setTimeout(function () {
+    if (!Module.audioHeld) return;
+    if (Module.audioOutClear) Module.audioOutClear();
+    audio.suspend().catch(function () {});
+  }, 30);
+}
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') pauseAudio(); else resumeAudio(); });
+// ios may fire only some of these on the way to the background (pagehide while still
+// "visible", freeze on a frozen page): each holds the sound outright
+window.addEventListener('pagehide', pauseAudio);
+document.addEventListener('freeze', pauseAudio);
+window.addEventListener('pageshow', resumeAudio);
+window.addEventListener('focus', resumeAudio);
+// the system took the sound away while the page is in front: a call or its banner, siri, an alarm, another app's sound
+// (ios's context goes 'interrupted', older webkit's 'suspended'). nothing of the page's own holds it, so it is asked
+// back at once, whatever the background pause setting: a page that is only covered (control center, notification
+// center, the app switcher's peek) goes on as it was. a hidden page's is left to the return (resumeAudio): webkit
+// interrupts web audio in the background (MediaSessionManageriOS: WebAudio is BackgroundProcessPlaybackRestricted)
+// and gives it back itself when the app comes to the front. while the system still holds it the ask fails and the
+// next change, gesture or return asks again
+function audioStateChanged() {
+  if (this !== audio || this.state === 'running' || this.state === 'closed') return;
+  if (Module.audioHeld || document.visibilityState !== 'visible') return;
+  this.resume().catch(function () {});
+}
+
+// downloads in the corner: the service worker reports what it fetches from the network (cache
+// hits stay quiet), the bundle loader (bundle.js) the file it is receiving and the whole
+// bundle's share; without a service worker, the page's own requests are watched. the newest
+// one still going is shown, as name and whole percent rounded up; one dom update per frame
+(function () {
+  var el = document.getElementById('dl');
+  var active = {}, order = 0, queued = false, tally = BloomooLoading.tally();
+  // the launcher's "show downloading files" (platform/settings.cpp showDownloads, on by default): off, the corner
+  // names none, at once
+  var shown = true;
+  try { shown = (JSON.parse(localStorage.getItem('bloomooSettings') || '{}').showDownloads) !== 0; } catch (e) {}
+  window.addEventListener('bloomoo-settings', function (e) {
+    shown = e.detail.showDownloads !== 0;
+    if (!queued) {
+      queued = true;
+      requestAnimationFrame(render);
+    }
+  });
+  // the bundle loader says what must come over the network, and each file as it has come
+  self.bloomooNeeds = function (files) { files.forEach(function (f) { tally.need(f.s, f.n || sizes[f.s] || 0); }); };
+  self.bloomooDlFile = function (name) { tally.done(name); };
+  // sizes from the packed data index, for servers that send no length
+  var sizes = {};
+  // the engine hands over the game's index as it reads it
+  Module.dataIndex = function (t) {
+    t.split('\n').forEach(function (l) {
+      var f = l.split('\t');
+      if (f.length >= 3) sizes[f[1]] = +f[2];
+    });
+    // the data cache's entries for files this build changed go, once the game is running
+    if (self.BloomooBundle) setTimeout(function () { BloomooBundle.prune(t); }, 20000);
+  };
+  function render() {
+    queued = false;
+    var best = null;
+    // the middle of the black page says it all until the first picture
+    if (!Module.realPicture && !(Module.pictureShown && !self.bloomooGame)) {
+      el.style.display = 'none';
+      return;
+    }
+    for (var k in active) if (!best || active[k].at > best.at) best = active[k];
+    if (!best || !shown) {
+      el.style.display = 'none';
+      return;
+    }
+    tally.need(best.name, best.total || sizes[best.name] || 0);
+    el.textContent = tally.text(best.name);
+    el.style.display = 'block';
+  }
+  function update(id, name, loaded, total, done, all) {
+    tally.need(name, total || sizes[name] || 0);
+    tally.got(name, loaded);
+    if (done && !all) tally.done(name);
+    if (done) delete active[id];
+    else active[id] = { name: name, loaded: loaded, total: total, all: all || 0, at: ++order };
+    if (!queued) {
+      queued = true;
+      requestAnimationFrame(render);
+    }
+  }
+  self.bloomooDl = update;
+  if ('serviceWorker' in navigator)
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      var m = e.data;
+      if (m && m.dl) update(m.dl, m.name, m.loaded, m.total, m.done);
+    });
+  var open = XMLHttpRequest.prototype.open;
+  var n = 0;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    var u = String(url), self_ = this;
+    engineRequests.push(this);
+    this.addEventListener('loadend', function () {
+      var at = engineRequests.indexOf(self_);
+      if (at >= 0) engineRequests.splice(at, 1);
+    });
+    var i = u.indexOf('data/');
+    if (i >= 0 && !Module.pictureShown) {
+      var file = decodeURIComponent(u.slice(i + 5).split('?')[0]);
+      this.addEventListener('progress', function (e) { loading.got(file, e.loaded); });
+      this.addEventListener('load', function () { loading.got(file); });
+    }
+    if (i >= 0 && !(navigator.serviceWorker && navigator.serviceWorker.controller)) {
+      var id = 'x' + (++n), name = decodeURIComponent(u.slice(i + 5).split('?')[0]);
+      this.addEventListener('progress', function (e) { update(id, name, e.loaded, e.lengthComputable ? e.total : 0); });
+      this.addEventListener('loadend', function () { update(id, name, 0, 0, true); });
+    }
+    return open.apply(this, arguments);
+  };
+})();
+
+// worker threads need a cross-origin isolated page (coop/coep headers on a secure origin);
+// anywhere else the single thread build runs, slicing its background work into frames.
+// the service worker caches the app for offline / installed starts and adds those headers
+// itself, which takes one reload the first time on hosts that do not send them
+(function () {
+  // the shared memory game-mt.js asks for (-sMAXIMUM_MEMORY in CMakeLists.txt, in 64k pages): a phone
+  // can refuse the room for it
+  function sharedMemoryFits() {
+    try {
+      // the very memory the engine gets (the first of keepOneMemory's), no second reservation
+      new WebAssembly.Memory({ initial: 4096, maximum: 8192, shared: true });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  Module.startEngine = function () {
+    start.done = false;
+    if (lastScript) {
+      lastScript.dropped = true;
+      if (lastScript.parentNode) lastScript.parentNode.removeChild(lastScript);
+    }
+    start();
+  };
+  var lastScript = null;
+  function start() {
+    if (start.done) return;
+    start.done = true;
+    var threads = self.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined' && !noThreads && sharedMemoryFits();
+    var main = threads ? 'game-mt.js' : 'game.js';
+    // for the overlay's top line: which one, and why not threads
+    var ua = navigator.userAgent, jspi = typeof WebAssembly !== 'undefined' && 'Suspending' in WebAssembly;
+    Module.threadNote = threads ? (forceThreads && webkitBefore27(ua, jspi) ? 'mt, forced' : 'mt')
+      : 'st, ' + (params.has('st') || params.has('nothreads') ? '?st=1'
+      : noThreads && (SETTINGS.threads === 0 || !webkitBefore27(ua, jspi)) ? 'settings'
+      : noThreads ? (/\bVersion\/\d+/.test(ua) || !/AppleWebKit\//.test(ua) ? 'safari below 27' : 'no Suspending')
+      : !self.crossOriginIsolated ? 'not isolated' : typeof SharedArrayBuffer === 'undefined' ? 'no shared memory' : 'memory');
+    if (window.debugSymbols) window.debugSymbols(main);
+    self.loadingMain = main.slice(0, -3);
+    loading.plan(self.loadingMain, !self.bloomooGame);
+    // a blob url of the whole script, once a page: a game's restart and the worker threads take it from there
+    lastScript = BloomooNet.run(main, busted(main), { size: SIZES.main[main] }, function () { loading.got(main); });
+    if (!threads) return;
+    // the threaded build's memory can still fail right at the start (ios, a memory taken by earlier
+    // reloads): "RangeError: Out of memory" at the top of the script. then the single thread build
+    var failed = function (e) {
+      var f = e.filename || '', u = BloomooNet.scriptUrl['game-mt.js'];
+      if (!/out of memory/i.test(e.message || '') || !(/game-mt/.test(f) || (u && f.indexOf(u) === 0))) return;
+      window.removeEventListener('error', failed);
+      e.preventDefault();
+      self.loadingMain = 'game';
+      Module.threadNote = 'st, memory';
+      loading.plan('game', !self.bloomooGame);
+      lastScript = BloomooNet.run('game.js', busted('game.js'), { size: SIZES.main['game.js'] }, function () { loading.got('game.js'); });
+    };
+    window.addEventListener('error', failed);
+  }
+  if (!('serviceWorker' in navigator) || !self.isSecureContext || params.has('nosw')) return start();
+  var sw = navigator.serviceWorker;
+  var waitingForIsolation = !self.crossOriginIsolated && !sw.controller && !sessionStorage.getItem('coiReload');
+  // one fixed url per kind of build: a new url on every load would replace the worker while
+  // this page's requests still go through it, and webkit closes the old one mid-request
+  // a registration the line dropped: the game starts without the worker, and it is asked for again in
+  // the background (one that comes then takes no page into a reload, see controllerchange)
+  var late = false;
+  (function register(n) {
+    sw.register(DEBUG ? 'sw.js?debug=1' : 'sw.js').then(function (reg) {
+      // look for a newer worker right away: an old one keeps answering until it is replaced
+      reg.update().catch(function () {});
+      // an install that fails (a file missing, no room) never takes control
+      var w = reg.installing;
+      if (w) w.addEventListener('statechange', function () { if (w.state === 'redundant' && !sw.controller) start(); });
+    }).catch(function (e) {
+      late = true;
+      start();
+      // a refusal (a security error) stays one
+      if (e && e.name === 'TypeError') BloomooNet.wait(n).then(function () { register(n + 1); });
+    });
+  })(0);
+  // a newer worker never takes over a running page (sw.js): no reload for it, the owner's rule
+  if (!waitingForIsolation && sw.controller) return start();
+  // first visit: the worker is downloading the wasm for its cache (a debug worker has its indexes to
+  // get and keeps the wasm as it passes), so the game starts once the worker controls the page and
+  // gets it from there. fetching it now as well would download it twice. without isolation headers a reload comes back isolated
+  sw.addEventListener('controllerchange', function () {
+    if (self.crossOriginIsolated) return start();
+    if (late) return;
+    // the 30 s below ran out and the page went on without threads: it keeps them off until the next visit
+    if (Module.pictureShown) return;
+    sessionStorage.setItem('coiReload', '1');
+    reloadPage('first visit: threads need the isolated page');
+  });
+  // no worker after all: run without it. a slow line gets the time the download needs
+  setTimeout(start, DEBUG ? 4000 : 30000);
+})();
+</script>
+<!-- the save box (five finger tap): web/saves.js, it reads which game this is -->
+<script type="text/x-after">
+var savesScript = null;
+function loadSaves() {
+  if (savesScript) { savesScript.dropped = true; savesScript.remove(); }
+  savesScript = BloomooNet.run('saves.js', busted('saves.js'));
+}
+whenChosen(loadSaves);
+</script>
+<!-- the two finger joystick overlay: web/joystick.js -->
+<script type="text/x-after">BloomooNet.run('joystick.js', busted('joystick.js'));</script>
+<!-- a game's menu in the launcher, the page's half: web/tilemenu.js -->
+<script type="text/x-after">BloomooNet.run('tilemenu.js', busted('tilemenu.js'));</script>
+<!-- a game's own disc image, dropped or picked in the launcher's settings: web/disc.js -->
+<script type="text/x-after">BloomooNet.run('disc.js', busted('disc.js'));</script>
+<script type="text/x-after">BloomooNet.run('audioout.js', busted('audioout.js'));</script>
+<!-- last: all that waits for the choice is in place -->
+<script type="text/x-after">(function () {
+  var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+  BloomooLauncher.run(GAMES, BloomooLauncher.entry(location.search, nav && nav.type, pick), Module, gameChosen);
+  // the plan before the start says what the worker's first visit will download
+  loading.plan(self.loadingMain || mainGuess(noThreads), !self.bloomooGame);
+})();</script>
+</body>
+</html>

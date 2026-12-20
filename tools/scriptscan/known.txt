@@ -1,0 +1,20 @@
+# names the games' scripts have and the engine rightly has no code for, what the dll does with them
+key APPLICATION^AUTHOR # stored, nothing reads it
+key APPLICATION^BLOOMOO_VERSION # stored, nothing reads it
+key APPLICATION^CREATIONTIME # stored, nothing reads it
+key APPLICATION^DESCRIPTION # stored, nothing reads it
+key APPLICATION^LASTMODIFYTIME # stored, nothing reads it
+key APPLICATION^VERSION # stored, nothing reads it
+key EPISODE^AUTHOR # stored, nothing reads it
+key EPISODE^CREATIONTIME # stored, nothing reads it
+key EPISODE^DESCRIPTION # stored, nothing reads it
+key EPISODE^LASTMODIFYTIME # stored, nothing reads it
+key EPISODE^VERSION # stored, nothing reads it
+key SCENE^CREATIONTIME # stored, nothing reads it
+key SCENE^LASTMODIFYTIME # stored, nothing reads it
+key SCENE^VERSION # stored, nothing reads it
+key SCENE^DLLS # the plugin is built in, registerInertiaRikwa
+key FONT^DEF_ARIAL_STANDARD_14 # a DEF_ name, Font reads them by prefix
+key MOUSE^RAW # no such string in either dll
+key TEXT^HYPERTEXT # CMC_Text 0x10095930 reads it, CText6 ignores it
+method ANIMO^RUN # slon.cnv BFITMP25: not in the animo's table, CMC_Runner::run 0x10001e79's default, null

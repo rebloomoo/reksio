@@ -1,0 +1,54 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "cross-base",
+      "hidden": true,
+      "generator": "Unix Makefiles",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BLOOMOO_DEPS_FROM_SOURCE": "ON"
+      }
+    },
+    {
+      "name": "windows-x86_64",
+      "displayName": "windows 7 and later, 64 bit (mingw-w64, from macos or linux)",
+      "inherits": "cross-base",
+      "binaryDir": "${sourceDir}/build/windows-x86_64",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-x86_64.cmake",
+      "cacheVariables": { "BLOOMOO_TOOLS": "OFF" }
+    },
+    {
+      "name": "windows-i686",
+      "displayName": "windows 7 and later, 32 bit (mingw-w64, from macos or linux)",
+      "inherits": "cross-base",
+      "binaryDir": "${sourceDir}/build/windows-i686",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-i686.cmake",
+      "cacheVariables": { "BLOOMOO_TOOLS": "OFF" }
+    },
+    {
+      "name": "linux",
+      "displayName": "linux, built on an old distribution (clang, libc++; build-linux.sh names the folder)",
+      "inherits": "cross-base",
+      "binaryDir": "${sourceDir}/build/linux",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-clang.cmake"
+    },
+    {
+      "name": "linux-cross-x86_64",
+      "displayName": "linux x86_64 from macos (homebrew clang and lld, a debian 11 sysroot in BLOOMOO_LINUX_SYSROOT)",
+      "inherits": "cross-base",
+      "binaryDir": "${sourceDir}/build/linux-x86_64",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-cross-x86_64.cmake",
+      "cacheVariables": { "BLOOMOO_TOOLS": "OFF" }
+    },
+    {
+      "name": "linux-cross-arm64",
+      "displayName": "linux arm64 from macos (homebrew clang and lld, a debian 11 sysroot in BLOOMOO_LINUX_SYSROOT)",
+      "inherits": "cross-base",
+      "binaryDir": "${sourceDir}/build/linux-arm64",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-cross-aarch64.cmake",
+      "cacheVariables": { "BLOOMOO_TOOLS": "OFF" }
+    }
+  ]
+}

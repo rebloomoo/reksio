@@ -1,0 +1,37 @@
+# the games this engine runs. one row per game; cmake, build.sh, buildweb.sh and the runner all
+# read this file. a column left empty is written as "-".
+#   id        lower case, names the game on command lines (--only, --game), its blob and saves
+#   title     as the launcher shows it
+#   short     under the home screen icon
+#   data      subfolder of data/ with its index, packs and own files; beside them shared/ holds
+#             what several games use, launcher/ what the launcher window needs
+#   folder    the game's folder, next to this repository by default
+#   exe       inside it, where the icon and the cursors come from
+#   websave   its save folder in the browser (an idbfs mount), save-<id> on the desktop too
+#   sounds    "names" its wavs are wav.snd's entries by name; "match" its wavs are its own, one
+#             shares an earlier game's file only when the audio and the length are the same; "own"
+#             its wavs are its own and shared with no other game; "exact" its wavs are its own, one
+#             shares an earlier game's file only when its format (rate, channels, bits) and samples
+#             are that wav's and both have the same encode settings (music with music), so the file
+#             is the one its own coding would make
+#   share     what of its img and ann an earlier game's copy stands in for: "bytes" a file of the
+#             same bytes or the same decode, every field alike; "pixels" that too, and the frames
+#             alone when only other fields differ (its own fields kept, the pixels the earlier copy's)
+#   runs      "yes" the engine runs it; "no" its data is packed (and shared) but the engine has no
+#             port of it yet: cmake leaves it out of the build, the launcher and the page list it not;
+#             "only" its port is under way: built, packed and run only when --only names it, left out
+#             of the default selection (its _<id>.cpp files then build into the tests alone)
+# risp (Reksio i Skarb Piratów) takes RiSP-piklib61, its PIKLib61.dll, ReksioPiraci.exe and data (runs
+#   since the port waves were merged, risp-int)
+# riu (Reksio i UFO) takes RiU-piklib71, its PIKLIB71.dll, ReksioUfo.exe, Matrix.dll and data (runs
+#   since the port waves were merged, riu-int)
+# ric (Reksio i Czarodzieje) takes RiC-Patched, its PIKLIB8.dll, Czarodzieje.exe and data (runs since the
+#   port waves were merged, ricint)
+# riwc (Reksio i Wehikuł Czasu, nemo's predecessor) takes RiWC-Patched, its dll, Wehikul.exe and data,
+#   as rikwa takes RiKwA-Patched (owner's choice)
+rikn	Reksio i Kapitan Nemo	Reksio Nemo	rikn	RiKN-Patched	nemo.exe	/save-rikn	names	bytes	yes
+rikwa	Reksio i Kretes w Akcji	Reksio Kretes	rikwa	RiKwA-Patched	Rex5.exe	/save-rikwa	match	bytes	yes
+riwc	Reksio i Wehikuł Czasu	Reksio Wehikuł	riwc	RiWC-Patched	Wehikul.exe	/save-riwc	exact	pixels	yes
+ric	Reksio i Czarodzieje	Reksio Czarodzieje	ric	RiC-Patched	Czarodzieje.exe	/save-ric	exact	pixels	yes
+riu	Reksio i UFO	Reksio UFO	riu	RiU-piklib71	ReksioUfo.exe	/save-riu	exact	pixels	yes
+risp	Reksio i Skarb Piratów	Reksio Piraci	risp	RiSP-piklib61	ReksioPiraci.exe	/save-risp	exact	pixels	yes

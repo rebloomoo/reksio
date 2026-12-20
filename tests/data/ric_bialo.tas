@@ -1,0 +1,81 @@
+game ric
+mode strict
+start power-on
+rand fixed
+time 1795668258
+user TAS
+mouse 0,0
+tickstep default
+format 1
+---
+# ric from power-on: the intro, the hills three times, the arcade's BIALO entered at pass 26720 (a route of the tas tools)
+13887 move 67,490
+13888 down
+13889 up
+14134 move 368,393
+14135 down
+14136 up
+14424 move 65,312
+14425 down
+14426 up
+14743 move 325,256
+14744 down
+14745 up
+15134 move 636,288
+15135 down
+15136 up
+15574 move 591,205
+15575 down
+15576 up
+18008 move 126,420
+18009 down
+18010 up
+18331 move 410,343
+18332 down
+18333 up
+18658 move 656,327
+18659 down
+18660 up
+18984 move 478,227
+18985 down
+18986 up
+19427 move 157,256
+19428 down
+19429 up
+19860 move 226,167
+19861 down
+19862 up
+20263 move 501,148
+20264 down
+20265 up
+20743 move 302,119
+20744 down
+20745 up
+23408 move 706,420
+23409 down
+23410 up
+23655 move 743,335
+23656 down
+23657 up
+23877 move 438,383
+23878 down
+23879 up
+24174 move 62,404
+24175 down
+24176 up
+24486 move 28,326
+24487 down
+24488 up
+24799 move 266,318
+24800 down
+24801 up
+25193 move 504,252
+25194 down
+25195 up
+25584 move 770,235
+25585 down
+25586 up
+26064 move 527,195
+26065 down
+26066 up
+end 26722

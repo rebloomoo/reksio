@@ -1,0 +1,7 @@
+# headers for static hosts that read a _headers file (netlify, cloudflare pages).
+# the threaded build (game-mt.js) needs a cross-origin isolated page; without these headers
+# the page falls back to the single thread build (game.js) on its own.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin

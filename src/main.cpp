@@ -1,0 +1,165 @@
+// bloomoo runner entry point
+#include "platform/app_main.h"
+#include "platform/hostpath.h"
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+static const char kHelp[] =
+    "usage: bloomoo [options]\n"
+    "runs the game: the launcher when the data has several games, else the game.\n"
+    "\n"
+    "  --data DIR            the packed data, a game folder or a game's disc image (.iso) (default: data next to the\n"
+    "                        binary, then ./data)\n"
+    "  --save DIR            the save folder (default: the user's application data, rebloomoo/GAME); the other games'\n"
+    "                        folders, the states and the settings go beside it, never into the application data\n"
+    "  --game ID             start that game of the build, no launcher (rikn, rikwa)\n"
+    "  --scene NAME          debug: start in that scene\n"
+    "  --headless            no window (checks)\n"
+    "  --renderer=MODE       auto: the gpu, software when there is none (default); gpu; software\n"
+    "  --frames N            run N frames, then quit\n"
+    "  --events STRING       scripted input: F:move:X,Y;F:down;F:up;F:dblclk;F:key:CODE;F:keyup:CODE\n"
+    "  keys: F11, alt + enter, cmd + enter go fullscreen and back; escape opens the game options box\n"
+    "  --monkey SEED         random clicks and keys, for crash hunting\n"
+    "  --monkey-from N       the monkey starts at frame N, after the scripted input\n"
+    "  --speed N             N passes per frame, like holding F7\n"
+    "  --overlay[=MODE]      start with the debug overlay in MODE: labels (default: outlines, labels, readout),\n"
+    "                        outlines (alone), all or hidden (labels, hidden graphics dimmed too), off.\n"
+    "                        F1 or three fingers step off, outlines, all, all + hidden; a run by hand starts\n"
+    "                        in the mode the last one left\n"
+    "  --mouse-at X Y        start as if the launcher was clicked at X,Y\n"
+    "  --shot N FILE.png     save the screen after frame N\n"
+    "  --shotevery N DIR     a screenshot every N frames\n"
+    "  --esc-at N            checks: escape at frame N (the game options box; the shot shows it)\n"
+    "  --load-save-at N ZIP  checks: at frame N the game options box loads ZIP (the game starts again)\n"
+    "  --drop-at N ZIP yes|no  checks: at frame N ZIP as if dropped on the window, its pane answered 2 frames on\n"
+    "  --launcher-drop ZIP yes|no  checks: ZIP as if dropped on the launcher, its pane answered\n"
+    "  --box-keys N KEYS     checks: from frame N one a frame of KEYS (escape up down return f1 wait, press:X,Y move:X,Y\n"
+    "                        lift:X,Y rpress:X,Y rlift:X,Y wheel:DY rel:DX,DY as sdl's mouse, shift:1 / shift:0; A+B: both\n"
+    "                        in one frame), the box's\n"
+    "  --state-save FILE     a save state at the end of frame --at-frame N, into FILE\n"
+    "  --at-frame N          the frame of --state-save (the first one from there with nothing loading; default 0)\n"
+    "  --state-load FILE     start the game from that save state\n"
+    "  --state-load-at N FILE  checks: at frame N the running game ends and starts again from that state\n"
+    "  --state-keep-saves DIR  checks: the save folder as it is at the --state-save, copied to DIR\n"
+    "  --pass-step N         checks, with --headless: the page's stepped run to pass N (a pass a loop turn on the\n"
+    "                        shown game's clock); --events and --at-frame count passes, BLOOMOO_TRACEHASH a line a pass\n"
+    "  --state-release-input  a --state-load lets go of the keys and buttons the state holds (a load by hand does)\n"
+    "  --tas-record FILE     record a tas movie from power-on, --scene NAME, or --tas-start-state ZIP\n"
+    "                        (--tas-start-saves DIR: its save folder); --tas-prefix OLD.tas goes on after that movie\n"
+    "  --race-ghost BLOB PASS  a tas race's ghost (started by a playback's tab, not by hand): the movie from the state in\n"
+    "                        BLOB at PASS, a pass at a time as its parent allows (stdin), each pass's screen to stdout\n"
+    "  --tas-bake FILE       with --tas-play, headless: the movie played to its end and written to FILE with this\n"
+    "                        build's keyframes (every 18000 passes), its input as it was\n"
+    "  --tas-play FILE       play a tas movie, read-only (headless: ends at its end); --tas-continue records on at its\n"
+    "                        end; --tas-verify FILE / --tas-no-verify: the per-pass checks compared (default FILE.verify);\n"
+    "                        --tas-verify-out FILE writes them; exit code 5 on a desync\n"
+    "  --tas-enhanced        with --tas-play: a strict movie played with enhanced mode forced (shift held on \"play tas\n"
+    "                        recording...\"), read-only, may not match the recording\n"
+    "  --tas-export-events FILE  the movie as --events (the recheck's input script), then quit\n"
+    "  --tas-seed N, --tas-time T  a recording's rand seed (default fixed) and the game's time() at its start\n"
+    "  --tas-keys \"P:save;P:load;P:slot:N;P:back1;P:back5;P:readonly;P:fork;P:hud;P:write;P:seek:N;P:resume;P:slow;P:step;P:relaunch;P:quit\"  checks: the tas controls before pass P\n"
+    "                        exit code 3: something alive has no serializer yet (each on a line); 4: any other refusal\n"
+    "  --launcher-shot FILE  checks: save the launcher's picture and quit\n"
+    "  --launcher-key N      checks: the launcher's game N is picked by itself\n"
+    "  --launcher-hover N    checks: art N of the series looks hovered (the shot too)\n"
+    "  --launcher-settings   checks: the launcher's settings open (the shot too)\n"
+    "  --launcher-menu N     checks: the menu of art N of the series open (the shot too)\n"
+    "  --launcher-disc FILE  checks: that disc image as if dropped on the launcher (the shot too)\n"
+    "  -window, /window      the original's switch: windowed\n"
+    "  -noframe, /noframe    the original's switch: a window with no frame\n"
+    "  -fullscreen, /fullscreen  the exe's fullscreen (the rewrite starts windowed)\n"
+    "  -h, --help            this text\n"
+    "\n"
+    "environment:\n"
+    "  BLOOMOO_LOADSHOT     checks: FILE, the pictures while a save state loads: FILE.png (and .before .clean .png:\n"
+    "                        the picture and the one without the game's hand), FILE.first.png (the first picture of the\n"
+    "                        game started from it, with .black .white .png: the state's hand)\n"
+    "  BLOOMOO_SAVE_ROOT     checks: every save folder, the states and the settings file under this folder\n"
+    "  BLOOMOO_PLAYCLOCK     checks: the play clock counts in this run too, a line per write\n"
+    "  BLOOMOO_NOPREF        checks: a run that asks for the application data folder stops there (exit code 70)\n"
+    "  BLOOMOO_STRICT        the dll's behaviour where the default guards against garbage\n"
+    "  BLOOMOO_NOWARPMOVE    a script's cursor warp tells no move (the dll's way), that guard alone\n"
+    "  BLOOMOO_INLINEJOBS    web only: the threaded build's jobs run on the main loop, a test on a phone\n"
+    "  BLOOMOO_HOP           tail calls of scripts return first from this behaviour depth on (web: 8, here off), for checks\n"
+    "  BLOOMOO_LANGID        the LANGID the scripts see, as hex (040e); default from the locale\n"
+    "  BLOOMOO_TRACE         scenes, script runs and file loads on stderr\n"
+    "  BLOOMOO_TRACEAPOS   a line per animation position, for trace diffs\n"
+    "  BLOOMOO_TRACEPHYS   a line per Inertia body integrated, floats as hex, for trace diffs; riwc and ric: a\n"
+    "                      line per MOVEOBJECTS, the simulation hashed (2: each entity's body position too)\n"
+    "  BLOOMOO_STATE_COLDCACHE  checks: a --state-load leaves ode's trimesh caches empty (cold against warm)\n"
+    "  BLOOMOO_TRACEOPS    file: Inertia's calls into its world, for tests/newton_replay.h\n"
+    "  BLOOMOO_DLLTRACE      the same lines as tools/winetrace's traced dll, prefixed dll\n"
+    "  BLOOMOO_SIGNALS       every signal raised, on stderr\n"
+    "  BLOOMOO_TRACERAND     a line for every rand()\n"
+    "  BLOOMOO_TRACEINI      checks: a line per ini read and write of the game's (TOINI, SAVEINI, the scenes' stats)\n"
+    "  BLOOMOO_TRACEHASH     a line per frame: the pass, the clock and the picture's hash (tools/stateroundtrip.py)\n"
+    "  BLOOMOO_PERF          frame, script and present timings on stderr\n"
+    "  BLOOMOO_FRAMELOG=FILE every frame's timings in FILE; the window counts as focused\n"
+    "  BLOOMOO_LOADTIME=1    a save state's load step by step on stderr (loadtime: STEP MS), up to its first picture\n"
+    "  BLOOMOO_HEAPLOG       every 60 frames malloc's bytes in use, the scene and its animations on stderr\n"
+    "  BLOOMOO_FILELOG=FILE  every game file read or asked about, a line each, in FILE\n"
+    "  BLOOMOO_SETTINGS=FILE the launcher's settings in FILE (default: settings/settings.ini in the save folders' place)\n"
+    "  BLOOMOO_RENDERER      the same as --renderer, which goes first\n"
+    "  BLOOMOO_HIDDENWINDOW  the window is made and drawn to but never shown (checks; with SDL_MAC_BACKGROUND_APP=1 on a mac)\n"
+    "  BLOOMOO_PRESENTSHOTS=DIR  every picture that goes to the window as DIR/N.png (checks: the frames of a pick)\n"
+    "  BLOOMOO_TRACECURSOR   a line per change of the drawn cursor's shape (riu, risp): the point and the scene\n"
+    "  BLOOMOO_TRACEPRESENT  a line per picture shown: the game's mouse, its own small cursor on top, the box up\n"
+    "  BLOOMOO_TRACEPOINTER  checks: a line per pointer lock taken or let go, per move the game is told from the\n"
+    "                        window's mouse and per warp of the system's pointer a script asks for\n"
+    "  BLOOMOO_FRAMEMS=N     checks: every frame takes N ms more, as a screen paces a shown window (a hidden one's\n"
+    "                        frames have passes to run then)\n"
+    "  BLOOMOO_PRESENTTRACE  checks: a line per picture that goes to the window (drawn, drawn again or cleared) with\n"
+    "                        its mean brightness\n"
+    "  BLOOMOO_LAUNCHER_KEYS=KEYS  checks: keys pressed in the launcher one a frame (right right return)\n"
+    "  BLOOMOO_LAUNCHER_FRAMES=N  checks: the launcher closes after N frames with nothing picked\n"
+    "  BLOOMOO_LAUNCHER_ROW=LABEL  checks: once the settings are open, that row pressed as enter presses it\n"
+    "  BLOOMOO_TAS_SHOT=FILE  checks: the picture shown after each tas seek, FILE-N.png and FILE-N.under.png\n"
+    "  BLOOMOO_TAS_KEYFRAMES=0  checks: no tas keyframes made or written (format 1 movies); on by default\n"
+    "  BLOOMOO_RACE_CHECKS=FILE  checks: each tas race ghost's check lines into FILE-N\n"
+    "  BLOOMOO_RACE_SHOT=FILE  checks: a tas race's first split frame and its two halves as png files\n"
+    "  BLOOMOO_RACE_VIEW=blend  a tas race's two games blended (yours 67%, the movie 33%) instead of side by side\n"
+    "  BLOOMOO_LAUNCHER_SHIFT=1  checks: BLOOMOO_LAUNCHER_ROW presses its row with shift held\n"
+    "  BLOOMOO_TAS_KEYFRAME_EVERY=N  checks: a tas keyframe every N passes (default 18000, 5 minutes)\n"
+    "  BLOOMOO_TAS_AUDIO=1  checks: a headless tas run's voices and music on stderr at a seek's landing (tas key audio)\n"
+    "  BLOOMOO_TAS_PAUSE_QUIT_MS=N  checks: a tas pause longer than N ms ends the run, the voices on stderr\n"
+    "  BLOOMOO_TAS_PROF=1  checks: a tas playback's pass and ring point times on stderr at its end\n"
+    "  BLOOMOO_LEAVEFIRST=N  checks: a game started again in the window (a state's load) has no picture of its own for\n"
+    "                        its first N frames\n"
+    "  BLOOMOO_FIXEDRANDOM  the seeds of a trace diff: counter half 0, every srand seeds 0\n"
+    "  BLOOMOO_SOUNDENDS=F   a sound ends on the pass the original's trace F shows (trace diffs)\n"
+    "  BLOOMOO_SLOWJOBS=MS   checks: every background job waits MS first (a slow machine's decodes)\n"
+    "  BLOOMOO_TAS_SEEKS_QUIT=N  checks: a tas run ends once N seeks have landed (each seek's time on stderr)\n"
+    "  BLOOMOO_TAS_ANSWER=yes|no  checks: the \"play anyway\" box of a tas movie not recorded here, answered\n"
+    "  BLOOMOO_TICKSTEP_MS=N riwc's GetTickCount step in ms (default 15.625); 1 for wine trace compares\n"
+    "  USER, LOGNAME, USERNAME  the name the scripts get as the user's\n"
+    "  SDL_VIDEO_DRIVER, SDL_AUDIO_DRIVER  sdl's own; dummy for no window, no sound\n"
+    "\n"
+    "examples:\n"
+    "  bloomoo --data build/mac/data --game rikwa\n"
+    "  SDL_AUDIO_DRIVER=dummy bloomoo --data ../RiKN-Patched --headless --frames 600 --shot 500 /tmp/s.png\n";
+
+int main(int argc, char** argv) {
+#ifdef _WIN32
+    // the traces and this text as every other platform writes them: no \r put before a \n
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
+    for (int i = 1; i < argc; i++)
+        if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h")) {
+            std::fputs(kHelp, stdout);
+            return 0;
+        }
+    // utf-8 on windows too, where argv is in the ansi code page
+    std::vector<std::string> args = bloomoo::platform::hostArgs(argc, argv);
+    std::vector<char*> ptrs;
+    for (auto& a : args) ptrs.push_back(a.data());
+    ptrs.push_back(nullptr);
+    return bloomoo::platform::runMain((int)args.size(), ptrs.data());
+}

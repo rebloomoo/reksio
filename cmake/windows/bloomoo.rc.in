@@ -1,0 +1,28 @@
+// the exe's resources: its icon (tools/mkicons --ico, from the first game's exe), the manifest (windows 7 to 11,
+// utf-8 as the ansi code page from windows 10 1903 on; sdl sets the dpi awareness) and the version explorer shows
+#include <winver.h>
+#pragma code_page(65001)
+1 ICON "@BLOOMOO_ICO@"
+1 24 "@CMAKE_SOURCE_DIR@/cmake/windows/bloomoo.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @BLOOMOO_RC_VERSION@
+PRODUCTVERSION @BLOOMOO_RC_VERSION@
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041504b0"
+    BEGIN
+      VALUE "FileDescription", "@BLOOMOO_TITLE@"
+      VALUE "ProductName", "@BLOOMOO_TITLE@"
+      VALUE "FileVersion", "@BLOOMOO_VERSION@"
+      VALUE "ProductVersion", "@BLOOMOO_VERSION@"
+      VALUE "OriginalFilename", "bloomoo.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0415, 1200
+  END
+END
