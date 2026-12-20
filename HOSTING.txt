@@ -1,0 +1,193 @@
+hosting the web build
+
+the folder is static files. two builds ship side by side and index.html picks one:
+
+  game-mt.js / .wasm   worker threads (scene preparation, animation and sound decoding off
+                       the main thread). browsers allow it only on a cross-origin isolated
+                       page: a secure origin (https, or http://localhost) that sends
+                         Cross-Origin-Opener-Policy: same-origin
+                         Cross-Origin-Embedder-Policy: require-corp
+  game.js / .wasm      single thread fallback, used everywhere else; it slices the same work
+                       into frames
+
+static hosts that read _headers (netlify, cloudflare pages) get the headers from the
+included _headers file. for nginx:
+
+  add_header Cross-Origin-Opener-Policy same-origin;
+  add_header Cross-Origin-Embedder-Policy require-corp;
+  types { application/wasm wasm; }
+
+packed wasm, scripts and indexes: next to every .wasm and .js, and every data/<game>/index.txt
+and manifest.txt, the build leaves a brotli copy (.br, quality 11) and a gzip one (.gz). game.wasm
+goes from 3.3 MB to about 0.8 MB that way, and the indexes, asked for on every load, to about a
+quarter or less. they must stay fresh: send them unstored (no-store) packed or not. a host
+that hands out the packed copy with Content-Encoding: br (or gzip), the original
+Content-Type and Vary: Accept-Encoding saves that on every first visit; one that doesn't
+simply sends the plain file, which works the same, only bigger.
+
+  nginx: brotli_static on; gzip_static on;   (brotli_static needs the ngx_brotli module)
+  apache: serve foo.wasm.br for foo.wasm with mod_rewrite + Header set Content-Encoding br
+          (and the same for .gz), keeping AddType application/wasm .wasm
+  netlify / cloudflare pages / vercel: they compress wasm and js themselves (brotli where the
+          browser asks for it); the .br / .gz copies are not needed there and do no harm
+  tools/serve.py: picks .br, then .gz, then the plain file from the request's Accept-Encoding,
+          a copy older than its file never
+
+locally: ./buildweb.sh --serve 8080 (add --https for phones on the lan; install mkcert for a
+certificate the phone can trust).
+
+several games: data/<game id>/ holds each game's index.txt, manifest.txt, packs/ and own files,
+data/shared/ the files several games use, stored once, data/launcher/ what the launcher window
+needs. stored paths always count from data/: same path, same content hash, same url, so a browser
+that has a shared file from one game does not fetch it for the other. the packs leave shared/ out
+(those are files of their own on every host). a build of one game has its
+folder only. each game has its own save store, the indexeddb database /save-<game id>; rikn's old
+/save is copied into it once, checked, then deleted (web/savemigrate.js). the file cache's name
+changed with this layout (data-files-2): old caches go, and a browser fetches its data once more.
+each data folder's files are in a cache of its own beside it (data-files-2-rikn, data-files-2-shared):
+a game's data is cleared in the launcher by dropping its cache. what data-files-2 itself held before
+that is still used from there (web/cachesize.js).
+which sounds two games share.
+
+game data: what a scene starts with, in one request
+
+the host only serves files. the page knows what each scene needs from the build's
+data/<game>/manifest.txt (what each scene, episode and the application need) and
+data/<game>/index.txt (path, size and a content hash per file), both read once at start, so no list
+request is made. what the browser's cache already holds (same path and hash) is taken from there;
+the rest comes from where the host has it:
+
+  start packs  data/<game>/packs/<SCENE>.bmz holds what that scene reads before its first picture
+               (its start files, in the order the scene asks for them) and nothing else; _boot.bmz
+               what the game loads before its first scene. a file is in one pack at most: what the
+               boot holds is in no scene's pack, and a file two scenes' starts name is in none.
+               only the game's own folder is packed (shared/ never), and a pack of one file is not
+               made.
+  files        everything under its own url, data/<path>: what a scene loads later, what is
+               fetched ahead for its folder, the shared files, the files several scenes start with.
+
+sound: every .ogg is opus, decoded by the game itself (src/audio/opusdec), never by the
+browser. speech and effects come from RiKN-Original's wavs/wav.snd, decoded the way the installer
+does; buildweb.sh needs that archive (WAVSND=/path/to/wav.snd). the wavs are 22050 Hz (a few 44100), which opus has no rate for, so they are coded at
+the opus rate 160/147 above their own (24000, 48000) with their samples untouched and decoded at
+that rate back to the same samples; OpusHead's input rate still names the real one. an ordinary
+player plays these files about 9% fast. to listen to one as the game does:
+  build/mac/assetpack --decode build/mac/data/wavs/NAME.ogg /tmp/NAME.wav && afplay /tmp/NAME.wav
+
+a pack, binary, little endian: "BMZ1", then one raw deflate stream (rfc 1951) of
+    "BMB1"
+    per file: u32 name length, name, u32 size, 16 hash chars, the file's bytes
+    end:      u32 0, u32 trailer length, trailer json
+each frame header as stored blocks, each file as a piece deflated on its own and sync flushed
+(assetpack --zcache keeps those pieces in build/web/zcache, out of the dist), the end frame as the
+final stored block. the page inflates it itself (DecompressionStream('deflate-raw'): chrome 103,
+safari 16.4, firefox 113); no Content-Encoding header is needed or wanted. manifest.txt has a line
+per pack: "pack", its name, a hash of its files (the url carries it, packs/<SCENE>.bmz?h=<hash>: a
+changed pack is another url, so a host or browser may keep packs for good), the end frame's
+offset, then each stored file with its offset in the pack.
+
+a scene's start is one request for its pack and a GET for each start file no pack holds, four at a
+time (the host's other two connections stay free for a file the game waits for); nothing a first
+picture does not read comes before it. each file is handed to the game as soon as its last byte is
+in, not when the pack ended, and stored in the browser's cache under its own data/<path>?h=<hash>
+url (the service worker serves it from there later, also offline; a new build only downloads the
+files whose hash changed). what a scene loads later comes by single GETs once its start is through,
+and a file the game waits for at that moment is asked for at once, ahead of everything in the
+background. the page reads a whole pack with a plain GET and a part of one (a single file, or the
+files a cut download still lacks) with a Range request for those bytes: they inflate on their own.
+the host should answer byte ranges (github pages, nginx, apache, netlify and cloudflare do,
+tools/serve.py too); one that sends the whole pack instead (python -m http.server) still works, the
+page then reads a pack from its start to the last file it wants. a dropped connection keeps what
+came: the rest is asked for again. a cache that does not answer within 4 s is not waited for.
+
+build/web/dist has every file loose as well as in its pack (the next build's packer reads them, and
+a browser that cannot inflate takes them). for a smaller upload, tools/webmode.py DIST takes the
+loose copy of what a pack holds out of a copy of it: then every file is there once, in a start pack
+or as a file. a host without the packs folder works too (the page asks three times, then takes
+every file by its own url), as long as the files are all there.
+
+installing it as an app (android, ios)
+
+the page is a web app: manifest.webmanifest, the icons (made from nemo.exe's own icon) and a
+service worker (sw.js) that caches the app shell for offline starts. installing needs a secure
+origin: https, or http://localhost on the same device.
+
+  android (chrome): menu > install app (or add to home screen). it opens fullscreen in
+                    landscape, no browser ui.
+  ios (safari):     share > add to home screen. ios has no fullscreen mode for web apps; it
+                    opens standalone (no safari ui) under a see-through status bar, and the
+                    game keeps clear of the notch and home bar.
+
+sw.js also adds the cross-origin isolation headers to everything it serves, so the threaded
+build works on hosts that cannot send them (github pages and the like); the first visit
+reloads itself once for that. saves stay in the browser's storage for the app (indexeddb), and
+the page asks the browser to keep them (navigator.storage.persist).
+
+when sw.js cannot reach the server for the page itself (and has no cached copy) it shows a
+"trying again" page. that page asks GET api/ping past the worker every 2 s: any answer at all
+(a 404 is fine) means the server is up; the worker gets one more try, and when it still cannot
+reach the server it is unregistered before the next one. no answer means the server is down
+and the worker stays.
+
+phones on the lan: ./buildweb.sh --serve 8443 --https gives https, but a self-signed
+certificate is not enough to install on a phone. use mkcert (brew install mkcert) and install
+its root certificate on the phone (mkcert -CAROOT shows where it is; on ios also enable it in
+settings > general > about > certificate trust settings), or put the folder on a real https
+host.
+
+touch controls, the launcher's and the game's alike; a pen (apple pencil) is the mouse, never a
+finger: one finger clicks and drags, two fingers are the arrow keys from the moment they
+land or space (a quick lift); on a running joystick a further finger's quick tap is space, one
+landing far away holds space until it lifts, and the fourth on are ignored. pinch out goes
+fullscreen, a three finger tap steps the debug overlay (its outlines, then its texts too, then
+the hidden graphics too, then off; kept for the next visit), three fingers landing together and held
+down fast forward like holding F7 (after 250 ms, so a quick tap or a five finger tap never skips
+time; while it runs a fourth finger clicks and drags as one finger does, sped up, and it ends
+when one of the three lifts). the debug overlay's texts also bring up the size panel.
+on a touch screen, in a scene whose scripts name keys (engine/keyuse.h), a stick at the bottom right, space
+at the bottom left and the digits at the top left work as a keyboard's keys, each with its own finger;
+?touchkeys shows them on any screen.
+the game's exit starts a new wasm instance in the same page, at the launcher: no navigation or reload.
+a five finger tap, or escape on a keyboard (the game never gets escape; escape again closes it; § and `, the keys
+left of 1 and of z, do all escape does, as the browser keeps escape while fullscreen or holding the pointer), opens
+the save box (the game holds while it is open): "download save" packs
+the save folder into rikn-save-YYYY-MM-DD_HH-MM-SS.zip (the share sheet in the installed ios app,
+save to files; a normal download elsewhere), "load save" takes such a zip back (also one
+re-zipped by finder), asks before replacing the saves there are and restarts the page. on an
+ipad the system's multitasking gestures take four and five finger touches first: turn them off
+in settings > multitasking & gestures (or general > gestures on older ios) to use them there.
+
+refresh rate: the page draws on every screen refresh (60, 90, 120, 144, 240 hz) and the game
+runs its passes on a fixed 4 ms grid of game time, so it plays at the same pace on any screen.
+ios safari (and home screen apps) hold pages to 60 hz unless "prefer page rendering updates
+near 60fps" is turned off in settings > apps > safari > advanced > feature flags; low power
+mode caps it at 60 too.
+
+debugging: ./buildweb.sh --debug builds a page, always fresh, that names game.js / game-mt.js, the
+wasm, the worker threads' script and the page's other scripts by their content hash (?v=hash on each
+url). its service worker keeps each such file by that url, and a new hash replaces the old entry, so a
+rebuild always gets through and a repeat visit downloads none of them. without a worker they come
+every load (tools/serve.py sends no-store for everything). the game data keeps its normal per file
+caching. normal builds name their caches after the build instead.
+
+the launcher (a build with several games): the engine draws it in the canvas, from data/launcher/:
+the six box arts and the background as webp, font.fnt (lato, the game's own font has no ©), an index
+naming rikn's hand and hover sound where they are stored. the arts are stretched to one size.
+
+a game's own disc (web/disc.js): an .iso dropped on the page while the launcher is up, or picked by the settings'
+"load custom iso", is read in place from the player's file (a slice per read, never the whole image), identified and
+offered on our engines as on the desktop. nothing of it goes to the host or the service worker. of a disc that ran
+only its game's files are kept (the game's folder without installers, demos and redistributables,
+kretes 362 of 636 mb) in the origin's private file system, a folder a disc: discs/<build stamp>-<data print>/files.bin
+(one pack, src/platform/isofs.h packOf) and kept.json, when the quota has room for that pack and 256 mb more; no room:
+it runs for the session only and its row says so, no other disc's pack goes for it. a pack is written as
+files.bin.part, read back, renamed, and only then its kept.json written: a folder without a whole record, or whose
+pack is not the record's size and header, is never offered and goes at the next visit, the settings saying "unfinished
+iso copy: removed n". the settings have a row a kept disc (its game's title and engine date), the most recent first,
+that runs its pack, identified as the disc. what an earlier build kept (discs/disc.iso, a whole image; discs/files.bin,
+one pack) is converted into its folder at the launcher, the row saying "converting n%", and goes only once the
+folder's pack is whole. its saves are the packed game's when the disc is that game, else
+a store of their own (/save-<game>-disc-<tag>, states bloomoo-states-<game>-disc-<tag>).
+
+swipes: web/noswipe.js cancels sideways wheels (touches never, a tap at the edge keeps its click) and keeps a history
+entry of its own, so back returns to the game. the browser's own back button is held the same way.
