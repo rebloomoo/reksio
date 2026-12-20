@@ -2,8 +2,11 @@
 
 ## Download
 
-Ready to play, with the games inside: [latest release](https://github.com/rebloomoo/rebloomoo/releases/latest). Take the
-file whose name ends with your system, unpack it and start the game.
+Go to [releases](https://github.com/rebloomoo/rebloomoo/releases/latest) to download. Unpack the .zip and run.\
+Go [here](https://rebloomoo.github.io/rebloomoo/) to play in browser.
+
+Wejdź [tutaj](https://github.com/rebloomoo/rebloomoo/releases/latest) aby pobrać. Rozpakuj .zip i włącz.\
+Wejdź [tutaj](https://rebloomoo.github.io/rebloomoo/) aby zagrać w przeglądarce.
 
 | system | file ends with | start |
 |---|---|---|
@@ -16,23 +19,6 @@ file whose name ends with your system, unpack it and start the game.
 
 macOS blocks the app on its first start, as it is not notarized: open System Settings, Privacy & Security, and click
 Open Anyway.
-
-## Pobieranie
-
-Gotowe do grania, z grami w środku: [najnowsze wydanie](https://github.com/rebloomoo/rebloomoo/releases/latest). Pobierz
-plik, którego nazwa kończy się tak jak Twój system, rozpakuj go i uruchom grę.
-
-| system | końcówka nazwy pliku | uruchom |
-|---|---|---|
-| macOS, Apple silicon | `macos-arm64.zip` | `Reksio.app` |
-| macOS, Intel | `macos-x86_64.zip` | `Reksio.app` |
-| Windows 7 lub nowszy, 64 bity | `windows-x86_64.zip` | `Reksio.exe` |
-| Linux x86_64 | `linux-x86_64.tar.gz` | `bloomoo` |
-| Linux arm64 | `linux-arm64.tar.gz` | `bloomoo` |
-| własny serwer WWW | `web.zip` | `index.html`, przez serwer |
-
-macOS blokuje aplikację przy pierwszym uruchomieniu, bo nie jest notaryzowana: otwórz Ustawienia systemowe, Prywatność i
-ochrona, i kliknij Otwórz mimo to.
 
 ## About
 
