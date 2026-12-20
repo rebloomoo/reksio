@@ -1,5 +1,8 @@
 # rebloomoo
 
+A reimplementation in C++20 and SDL3 of the engine behind six of Aidem Media's Reksio games. It runs on macOS,
+Windows, Linux and in the browser.
+
 ## Download
 
 Go to [releases](https://github.com/rebloomoo/rebloomoo/releases/latest) to download. Unpack the .zip and run.\
@@ -22,9 +25,6 @@ Open Anyway.
 
 ## About
 
-A reimplementation in C++20 and SDL3 of the engine behind six of Aidem Media's Reksio games. It runs on macOS,
-Windows, Linux and in the browser.
-
 | id | game | engine |
 |---|---|---|
 | `risp` | Reksio i Skarb Piratów (2002) | PIKLib 6.1 |
@@ -33,10 +33,6 @@ Windows, Linux and in the browser.
 | `riwc` | Reksio i Wehikuł Czasu (2004) | BlooMoo |
 | `rikn` | Reksio i Kapitan Nemo (2006) | BlooMoo |
 | `rikwa` | Reksio i Kretes w Akcji (2007) | BlooMoo |
-
-The original engine is a Windows dll that runs a script language of its own. Each game shipped its own version, and
-this runner follows each one function by function, bugs included. The games' scripts run unmodified. One program holds
-all six and starts with a launcher.
 
 ## Game folders
 
@@ -59,11 +55,9 @@ export RIC_DIR=$G/RiC-Patched RIU_DIR=$G/RiU-piklib71 RISP_DIR=$G/RiSP-piklib61
 export WAVSND=$G/RiKN-Original/wavs/wav.snd
 ```
 
-Every build packs the games' data into its result. To build fewer games, add `--only rikn` or `--only rikn,ric`.
-
 ## Building
 
-All builds below run on a Mac. Tools:
+Building on mac:
 
 ```bash
 brew install cmake pkgconf sdl3 libogg libvorbis webp brotli emscripten llvm lld mingw-w64
@@ -82,7 +76,7 @@ brew install cmake pkgconf sdl3 libogg libvorbis webp brotli emscripten llvm lld
 | web | `./buildweb.sh --notest` | `build/web/dist` |
 
 - The x86_64 Mac build runs its tools under Rosetta on an Apple silicon Mac.
-- For Windows 7 without updates, use an llvm-mingw that links `msvcrt` and name its `bin` folder in `MINGW_BIN`.
+- For Windows 7, use an llvm-mingw that links `msvcrt` and name its `bin` folder in `MINGW_BIN`.
 - The Linux builds need a Debian 11 sysroot, made once for each architecture with `tools/linux-sysroot.py` (`SYS` is the
   folder they are in). It checks signatures against the Debian 11 and apt.llvm.org keys named in `KEYRINGS`.
 - On a Linux machine `./build-linux.sh --zip` builds for that machine, with clang, libc++ and lld on the `PATH`.
@@ -96,11 +90,7 @@ export MINGW_BIN=/path/to/llvm-mingw/bin
 ```
 
 This makes one archive per platform in `build/release/`, with `SHA256SUMS`. A platform whose tools are missing is named
-and left out. The archives are too big for a git commit; attach them to a GitHub release.
-
-```bash
-gh release create v1.0.0 build/release/* --repo rebloomoo/rebloomoo --target main --title "rebloomoo 1.0.0" --notes "your notes"
-```
+and left out.
 
 ## Rights
 
